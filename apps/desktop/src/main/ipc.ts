@@ -19,12 +19,10 @@ export function registerApplicationIpc(
       scope: "Job Auto-Applier MVP",
     }),
   );
-
   ipcMain.handle(IPC_CHANNELS.healthCheck, (): HealthCheckResponse => ({
     ok: true,
     service: "electron-main",
   }));
-
   ipcMain.handle(IPC_CHANNELS.startAutomationWorker, () =>
     automationWorker.start(),
   );
@@ -42,5 +40,25 @@ export function registerApplicationIpc(
   );
   ipcMain.handle(IPC_CHANNELS.closeAutomationSession, () =>
     automationWorker.closeSession(),
+  );
+  ipcMain.handle(IPC_CHANNELS.launchBrowser, () =>
+    automationWorker.launchBrowser(),
+  );
+  ipcMain.handle(IPC_CHANNELS.getBrowserStatus, () =>
+    automationWorker.getBrowserStatus(),
+  );
+  ipcMain.handle(IPC_CHANNELS.inspectApplicationUrl, (_event, url: unknown) =>
+    typeof url === "string"
+      ? automationWorker.inspectUrl(url)
+      : Promise.resolve({
+          ok: false as const,
+          error: {
+            code: "INVALID_URL" as const,
+            message: "Enter a valid application URL.",
+          },
+        }),
+  );
+  ipcMain.handle(IPC_CHANNELS.closeBrowser, () =>
+    automationWorker.closeBrowser(),
   );
 }

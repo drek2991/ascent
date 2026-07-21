@@ -4,6 +4,10 @@ export const AUTOMATION_COMMAND_TYPES = [
   "session:initialize",
   "session:get-status",
   "session:close",
+  "browser:launch",
+  "browser:get-status",
+  "page:inspect-url",
+  "browser:close",
 ] as const;
 export const AUTOMATION_COMMAND_CACHE_LIMIT = 100;
 
@@ -11,6 +15,9 @@ export type AutomationCommandType = (typeof AUTOMATION_COMMAND_TYPES)[number];
 export type AutomationWorkerLifecycleState =
   "stopped" | "starting" | "ready" | "stopping" | "failed";
 export type WorkerRuntimeLifecycleState = "ready";
+export type BrowserLifecycleState =
+  "closed" | "launching" | "ready" | "navigating" | "closing" | "failed";
+export type AtsClassification = "workday" | "greenhouse" | "unknown";
 
 export type AutomationErrorCode =
   | "UNSUPPORTED_PROTOCOL_VERSION"
@@ -24,7 +31,21 @@ export type AutomationErrorCode =
   | "WORKER_STARTUP_FAILURE"
   | "WORKER_SHUTDOWN_TIMEOUT"
   | "COMMAND_TIMEOUT"
-  | "INTERNAL_WORKER_ERROR";
+  | "INTERNAL_WORKER_ERROR"
+  | "INVALID_URL"
+  | "DISALLOWED_URL_SCHEME"
+  | "NON_PUBLIC_NETWORK_DESTINATION"
+  | "CHROME_NOT_INSTALLED"
+  | "BROWSER_ALREADY_ACTIVE"
+  | "BROWSER_UNAVAILABLE"
+  | "BROWSER_LAUNCH_FAILED"
+  | "BROWSER_LAUNCH_TIMEOUT"
+  | "BROWSER_UNEXPECTEDLY_CLOSED"
+  | "NAVIGATION_FAILED"
+  | "NAVIGATION_TIMEOUT"
+  | "INSPECTION_FAILED"
+  | "POPUP_BLOCKED"
+  | "DOWNLOAD_BLOCKED";
 
 export interface AutomationProtocolError {
   code: AutomationErrorCode;
@@ -56,12 +77,32 @@ export type SessionCloseCommand = AutomationCommandBase<
   "session:close",
   Readonly<Record<string, never>>
 > & { expectedRevision: number };
+export type BrowserLaunchCommand = AutomationCommandBase<
+  "browser:launch",
+  { profilePath: string; chromeExecutablePath: string }
+> & { expectedRevision: number };
+export type BrowserGetStatusCommand = AutomationCommandBase<
+  "browser:get-status",
+  Readonly<Record<string, never>>
+>;
+export type PageInspectUrlCommand = AutomationCommandBase<
+  "page:inspect-url",
+  { url: string }
+> & { expectedRevision: number };
+export type BrowserCloseCommand = AutomationCommandBase<
+  "browser:close",
+  Readonly<Record<string, never>>
+> & { expectedRevision: number };
 
 export type AutomationCommand =
   | WorkerPingCommand
   | SessionInitializeCommand
   | SessionGetStatusCommand
-  | SessionCloseCommand;
+  | SessionCloseCommand
+  | BrowserLaunchCommand
+  | BrowserGetStatusCommand
+  | PageInspectUrlCommand
+  | BrowserCloseCommand;
 
 export interface WorkerPingResult {
   available: true;
@@ -87,11 +128,68 @@ export interface SessionCloseResult {
   lifecycleState: WorkerRuntimeLifecycleState;
 }
 
+export interface BrowserStatusResult {
+  lifecycleState: BrowserLifecycleState;
+  contextActive: boolean;
+  pageAvailable: boolean;
+  revision: number;
+}
+
+export interface BrowserLaunchResult {
+  lifecycleState: "ready";
+  contextActive: true;
+  pageAvailable: true;
+}
+
+export interface BrowserCloseResult {
+  lifecycleState: "closed";
+  contextActive: false;
+  pageAvailable: false;
+  alreadyClosed: boolean;
+}
+
+export type InspectionFieldCategory =
+  "input" | "textarea" | "select" | "button";
+
+export interface InspectionFieldDescriptor {
+  inspectionId: string;
+  category: InspectionFieldCategory;
+  inputType?: string;
+  accessibleName: string;
+  required: boolean;
+  disabled: boolean;
+  readOnly: boolean;
+  autocomplete?: string;
+}
+
+export interface PageInspectionSnapshot {
+  requestedUrl: string;
+  finalUrl: string;
+  title: string;
+  inspectedAt: string;
+  navigationOutcome: "loaded";
+  httpStatus?: number;
+  secure: boolean;
+  formCount: number;
+  visibleFieldCount: number;
+  visibleButtonCount: number;
+  visibleLinkCount: number;
+  headings: string[];
+  fields: InspectionFieldDescriptor[];
+  probableAts: AtsClassification;
+  atsEvidence: string[];
+  revision: number;
+}
+
 export type AutomationCommandResult =
   | WorkerPingResult
   | AutomationSessionStatus
   | SessionInitializeResult
-  | SessionCloseResult;
+  | SessionCloseResult
+  | BrowserStatusResult
+  | BrowserLaunchResult
+  | BrowserCloseResult
+  | PageInspectionSnapshot;
 
 export interface AutomationSuccessResponse {
   protocolVersion: typeof AUTOMATION_PROTOCOL_VERSION;
@@ -154,32 +252,54 @@ export type CommandValidationResult =
   | { ok: true; command: AutomationCommand }
   | { ok: false; commandId: string; error: AutomationProtocolError };
 
+const AUTOMATION_ERROR_CODES: readonly AutomationErrorCode[] = [
+  "UNSUPPORTED_PROTOCOL_VERSION",
+  "UNKNOWN_COMMAND_TYPE",
+  "INVALID_COMMAND_PAYLOAD",
+  "REVISION_CONFLICT",
+  "COMMAND_ID_CONFLICT",
+  "SESSION_ALREADY_ACTIVE",
+  "NO_ACTIVE_SESSION",
+  "WORKER_UNAVAILABLE",
+  "WORKER_STARTUP_FAILURE",
+  "WORKER_SHUTDOWN_TIMEOUT",
+  "COMMAND_TIMEOUT",
+  "INTERNAL_WORKER_ERROR",
+  "INVALID_URL",
+  "DISALLOWED_URL_SCHEME",
+  "NON_PUBLIC_NETWORK_DESTINATION",
+  "CHROME_NOT_INSTALLED",
+  "BROWSER_ALREADY_ACTIVE",
+  "BROWSER_UNAVAILABLE",
+  "BROWSER_LAUNCH_FAILED",
+  "BROWSER_LAUNCH_TIMEOUT",
+  "BROWSER_UNEXPECTEDLY_CLOSED",
+  "NAVIGATION_FAILED",
+  "NAVIGATION_TIMEOUT",
+  "INSPECTION_FAILED",
+  "POPUP_BLOCKED",
+  "DOWNLOAD_BLOCKED",
+];
+
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-function isEmptyRecord(
-  value: unknown,
-): value is Readonly<Record<string, never>> {
+function isEmptyRecord(value: unknown) {
   return isRecord(value) && Object.keys(value).length === 0;
 }
-
-function isCommandId(value: unknown): value is string {
+function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
-
 function isRevision(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
-
-function isIssuedAt(value: unknown): value is string {
+function isIssuedAt(value: unknown) {
   return (
     typeof value === "string" &&
     value.length > 0 &&
     Number.isFinite(Date.parse(value))
   );
 }
-
 function validationError(
   commandId: string,
   code: AutomationErrorCode,
@@ -198,9 +318,9 @@ export function validateAutomationCommand(
       "The worker command must be an object.",
     );
   }
-
-  const commandId = isCommandId(value.commandId) ? value.commandId : "unknown";
-
+  const commandId = isNonEmptyString(value.commandId)
+    ? value.commandId
+    : "unknown";
   if (value.protocolVersion !== AUTOMATION_PROTOCOL_VERSION) {
     return validationError(
       commandId,
@@ -208,7 +328,6 @@ export function validateAutomationCommand(
       `Automation protocol version ${AUTOMATION_PROTOCOL_VERSION} is required.`,
     );
   }
-
   if (
     typeof value.commandType !== "string" ||
     !AUTOMATION_COMMAND_TYPES.includes(
@@ -221,8 +340,7 @@ export function validateAutomationCommand(
       "The automation command type is not supported.",
     );
   }
-
-  if (!isCommandId(value.commandId) || !isIssuedAt(value.issuedAt)) {
+  if (!isNonEmptyString(value.commandId) || !isIssuedAt(value.issuedAt)) {
     return validationError(
       commandId,
       "INVALID_COMMAND_PAYLOAD",
@@ -230,10 +348,11 @@ export function validateAutomationCommand(
     );
   }
 
-  if (
+  const readOnly =
     value.commandType === "worker:ping" ||
-    value.commandType === "session:get-status"
-  ) {
+    value.commandType === "session:get-status" ||
+    value.commandType === "browser:get-status";
+  if (readOnly) {
     if (value.expectedRevision !== null || !isEmptyRecord(value.payload)) {
       return validationError(
         commandId,
@@ -241,7 +360,6 @@ export function validateAutomationCommand(
         "Read-only commands require a null expected revision and empty payload.",
       );
     }
-
     return { ok: true, command: value as unknown as AutomationCommand };
   }
 
@@ -257,7 +375,7 @@ export function validateAutomationCommand(
     if (
       !isRecord(value.payload) ||
       Object.keys(value.payload).length !== 1 ||
-      !isCommandId(value.payload.sessionId)
+      !isNonEmptyString(value.payload.sessionId)
     ) {
       return validationError(
         commandId,
@@ -265,60 +383,127 @@ export function validateAutomationCommand(
         "Session initialization requires only a non-empty session identifier.",
       );
     }
-
-    return { ok: true, command: value as unknown as AutomationCommand };
-  }
-
-  if (!isEmptyRecord(value.payload)) {
+  } else if (value.commandType === "browser:launch") {
+    if (
+      !isRecord(value.payload) ||
+      Object.keys(value.payload).length !== 2 ||
+      !isNonEmptyString(value.payload.profilePath) ||
+      !isNonEmptyString(value.payload.chromeExecutablePath)
+    ) {
+      return validationError(
+        commandId,
+        "INVALID_COMMAND_PAYLOAD",
+        "Browser launch requires trusted profile and Chrome paths.",
+      );
+    }
+  } else if (value.commandType === "page:inspect-url") {
+    if (
+      !isRecord(value.payload) ||
+      Object.keys(value.payload).length !== 1 ||
+      !isNonEmptyString(value.payload.url)
+    ) {
+      return validationError(
+        commandId,
+        "INVALID_COMMAND_PAYLOAD",
+        "URL inspection requires only a non-empty URL.",
+      );
+    }
+  } else if (!isEmptyRecord(value.payload)) {
     return validationError(
       commandId,
       "INVALID_COMMAND_PAYLOAD",
-      "Session close requires an empty payload.",
+      "This command requires an empty payload.",
     );
   }
 
   return { ok: true, command: value as unknown as AutomationCommand };
 }
 
-const AUTOMATION_ERROR_CODES: readonly AutomationErrorCode[] = [
-  "UNSUPPORTED_PROTOCOL_VERSION",
-  "UNKNOWN_COMMAND_TYPE",
-  "INVALID_COMMAND_PAYLOAD",
-  "REVISION_CONFLICT",
-  "COMMAND_ID_CONFLICT",
-  "SESSION_ALREADY_ACTIVE",
-  "NO_ACTIVE_SESSION",
-  "WORKER_UNAVAILABLE",
-  "WORKER_STARTUP_FAILURE",
-  "WORKER_SHUTDOWN_TIMEOUT",
-  "COMMAND_TIMEOUT",
-  "INTERNAL_WORKER_ERROR",
-];
+function isLifecycleState(value: unknown): value is BrowserLifecycleState {
+  return [
+    "closed",
+    "launching",
+    "ready",
+    "navigating",
+    "closing",
+    "failed",
+  ].includes(value as BrowserLifecycleState);
+}
 
-function isWorkerLifecycleState(value: unknown) {
-  return value === "ready";
+function isNonNegativeInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 0;
+}
+
+function isInspectionField(value: unknown) {
+  if (!isRecord(value)) return false;
+  return (
+    isNonEmptyString(value.inspectionId) &&
+    ["input", "textarea", "select", "button"].includes(
+      value.category as InspectionFieldCategory,
+    ) &&
+    (value.inputType === undefined || typeof value.inputType === "string") &&
+    typeof value.accessibleName === "string" &&
+    typeof value.required === "boolean" &&
+    typeof value.disabled === "boolean" &&
+    typeof value.readOnly === "boolean" &&
+    (value.autocomplete === undefined || typeof value.autocomplete === "string")
+  );
+}
+
+function isInspectionSnapshot(value: UnknownRecord) {
+  return (
+    isNonEmptyString(value.requestedUrl) &&
+    isNonEmptyString(value.finalUrl) &&
+    typeof value.title === "string" &&
+    isNonEmptyString(value.inspectedAt) &&
+    Number.isFinite(Date.parse(value.inspectedAt)) &&
+    value.navigationOutcome === "loaded" &&
+    (value.httpStatus === undefined ||
+      isNonNegativeInteger(value.httpStatus)) &&
+    typeof value.secure === "boolean" &&
+    isNonNegativeInteger(value.formCount) &&
+    isNonNegativeInteger(value.visibleFieldCount) &&
+    isNonNegativeInteger(value.visibleButtonCount) &&
+    isNonNegativeInteger(value.visibleLinkCount) &&
+    Array.isArray(value.headings) &&
+    value.headings.every((heading) => typeof heading === "string") &&
+    Array.isArray(value.fields) &&
+    value.fields.every(isInspectionField) &&
+    value.visibleFieldCount === value.fields.length &&
+    ["workday", "greenhouse", "unknown"].includes(
+      value.probableAts as AtsClassification,
+    ) &&
+    Array.isArray(value.atsEvidence) &&
+    value.atsEvidence.every((evidence) => typeof evidence === "string") &&
+    isRevision(value.revision)
+  );
 }
 
 function isAutomationCommandResult(value: unknown) {
-  if (!isRecord(value) || !isWorkerLifecycleState(value.lifecycleState)) {
-    return false;
-  }
-
+  if (!isRecord(value)) return false;
   if (value.available === true) {
     return (
       value.protocolVersion === AUTOMATION_PROTOCOL_VERSION &&
+      value.lifecycleState === "ready" &&
       isRevision(value.revision)
     );
   }
-
   if (typeof value.active === "boolean") {
-    return (
-      isRevision(value.revision) &&
-      (value.sessionId === undefined || isCommandId(value.sessionId))
-    );
+    return value.lifecycleState === "ready" && isRevision(value.revision);
   }
-
-  return isCommandId(value.sessionId) || isCommandId(value.closedSessionId);
+  if (isLifecycleState(value.lifecycleState)) {
+    if (typeof value.contextActive === "boolean") {
+      return typeof value.pageAvailable === "boolean";
+    }
+  }
+  if (
+    isNonEmptyString(value.sessionId) ||
+    isNonEmptyString(value.closedSessionId)
+  ) {
+    return value.lifecycleState === "ready";
+  }
+  if (isInspectionSnapshot(value)) return true;
+  return false;
 }
 
 export function isAutomationResponse(
@@ -327,16 +512,13 @@ export function isAutomationResponse(
   if (
     !isRecord(value) ||
     value.protocolVersion !== AUTOMATION_PROTOCOL_VERSION ||
-    !isCommandId(value.commandId) ||
+    !isNonEmptyString(value.commandId) ||
     !isRevision(value.revision)
   ) {
     return false;
   }
-
-  if (value.status === "success") {
+  if (value.status === "success")
     return isAutomationCommandResult(value.result);
-  }
-
   return (
     value.status === "error" &&
     isRecord(value.error) &&
@@ -353,17 +535,24 @@ export function isAutomationResponseForCommand(
   if (!isAutomationResponse(value) || value.status === "error") {
     return isAutomationResponse(value);
   }
-
   const result = value.result;
   switch (commandType) {
     case "worker:ping":
-      return "available" in result && result.available === true;
+      return "available" in result;
     case "session:get-status":
-      return "active" in result && typeof result.active === "boolean";
+      return "active" in result;
     case "session:initialize":
-      return "sessionId" in result && isCommandId(result.sessionId);
+      return "sessionId" in result;
     case "session:close":
-      return "closedSessionId" in result && isCommandId(result.closedSessionId);
+      return "closedSessionId" in result;
+    case "browser:launch":
+      return "contextActive" in result && result.lifecycleState === "ready";
+    case "browser:get-status":
+      return "contextActive" in result && "revision" in result;
+    case "page:inspect-url":
+      return "requestedUrl" in result && "fields" in result;
+    case "browser:close":
+      return "alreadyClosed" in result && result.lifecycleState === "closed";
   }
 }
 
@@ -378,7 +567,6 @@ export function isAutomationWorkerReadyMessage(
     isRevision(value.revision)
   );
 }
-
 export function isAutomationWorkerShutdownAcknowledgement(
   value: unknown,
 ): value is AutomationWorkerShutdownAcknowledgement {
@@ -389,7 +577,6 @@ export function isAutomationWorkerShutdownAcknowledgement(
     isRevision(value.revision)
   );
 }
-
 export function isAutomationWorkerShutdownMessage(
   value: unknown,
 ): value is AutomationWorkerShutdownMessage {

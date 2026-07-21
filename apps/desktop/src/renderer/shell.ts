@@ -5,6 +5,7 @@ import type {
   AutomationSessionStatus,
   AutomationWorkerLifecycleState,
   AutomationWorkerStatus,
+  BrowserStatusResult,
 } from "@ascent/shared";
 
 export interface ShellState {
@@ -12,6 +13,16 @@ export interface ShellState {
   mainProcessConnected: boolean;
   worker: AutomationWorkerStatus;
   session: AutomationSessionStatus;
+  browser: BrowserStatusResult;
+}
+
+function closedBrowser(revision: number): BrowserStatusResult {
+  return {
+    lifecycleState: "closed",
+    contextActive: false,
+    pageAvailable: false,
+    revision,
+  };
 }
 
 export async function loadShellState(api: AscentApi): Promise<ShellState> {
@@ -20,8 +31,25 @@ export async function loadShellState(api: AscentApi): Promise<ShellState> {
     api.healthCheck(),
     api.getAutomationWorkerStatus(),
   ]);
-  const sessionResult = await api.getAutomationSessionStatus();
+  if (worker.lifecycleState !== "ready") {
+    return {
+      metadata,
+      mainProcessConnected:
+        health.ok === true && health.service === "electron-main",
+      worker,
+      session: {
+        active: false,
+        lifecycleState: "ready",
+        revision: worker.revision,
+      },
+      browser: closedBrowser(worker.revision),
+    };
+  }
 
+  const [sessionResult, browserResult] = await Promise.all([
+    api.getAutomationSessionStatus(),
+    api.getBrowserStatus(),
+  ]);
   return {
     metadata,
     mainProcessConnected:
@@ -34,6 +62,9 @@ export async function loadShellState(api: AscentApi): Promise<ShellState> {
           lifecycleState: "ready",
           revision: worker.revision,
         },
+    browser: browserResult.ok
+      ? browserResult.value
+      : closedBrowser(worker.revision),
   };
 }
 
@@ -57,6 +88,50 @@ export function canCloseSession(
   session: AutomationSessionStatus,
 ) {
   return workerState === "ready" && session.active;
+}
+
+export function canLaunchBrowser(
+  workerState: AutomationWorkerLifecycleState,
+  session: AutomationSessionStatus,
+  browser: BrowserStatusResult,
+) {
+  return (
+    workerState === "ready" &&
+    session.active &&
+    !browser.contextActive &&
+    (browser.lifecycleState === "closed" || browser.lifecycleState === "failed")
+  );
+}
+
+export function canCloseBrowser(
+  workerState: AutomationWorkerLifecycleState,
+  session: AutomationSessionStatus,
+  browser: BrowserStatusResult,
+) {
+  return workerState === "ready" && session.active && browser.contextActive;
+}
+
+export function canInspectUrl(
+  workerState: AutomationWorkerLifecycleState,
+  session: AutomationSessionStatus,
+  browser: BrowserStatusResult,
+  url: string,
+) {
+  if (
+    workerState !== "ready" ||
+    !session.active ||
+    browser.lifecycleState !== "ready" ||
+    !browser.contextActive ||
+    !browser.pageAvailable
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
 }
 
 export function displayOperationalError(error: AutomationProtocolError) {

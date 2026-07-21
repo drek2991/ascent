@@ -7,17 +7,16 @@ const packageJsonPath = fileURLToPath(
 );
 
 describe("automation worker package boundary", () => {
-  it("does not declare Playwright or browser dependencies", async () => {
-    const packageJson = JSON.parse(
-      await readFile(packageJsonPath, "utf8"),
-    ) as Record<string, unknown>;
-    const dependencyText = JSON.stringify({
-      dependencies: packageJson.dependencies,
-      devDependencies: packageJson.devDependencies,
-      optionalDependencies: packageJson.optionalDependencies,
-    }).toLowerCase();
+  it("uses playwright-core without bundled browser downloads", async () => {
+    const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+    };
 
-    expect(dependencyText).not.toContain("playwright");
-    expect(dependencyText).not.toContain("chromium");
+    expect(packageJson.dependencies?.["playwright-core"]).toBe("1.61.1");
+    expect(packageJson.dependencies).not.toHaveProperty("playwright");
+    expect(packageJson.dependencies).not.toHaveProperty("puppeteer");
+    expect(packageJson.optionalDependencies).toBeUndefined();
   });
 });

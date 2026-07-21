@@ -4,18 +4,21 @@ import {
   type AutomationCommand,
   type AutomationErrorCode,
   type AutomationErrorResponse,
+  type AutomationProtocolError,
   type AutomationResponse,
   type AutomationSuccessResponse,
   validateAutomationCommand,
 } from "@ascent/shared";
+import { PlaywrightChromeAdapter, type BrowserAdapter } from "./browser";
 
 interface CachedCommand {
   fingerprint: string;
-  response: AutomationResponse;
+  response: Promise<AutomationResponse>;
 }
 
 export interface AutomationWorkerRuntimeOptions {
   commandCacheLimit?: number;
+  browser?: BrowserAdapter;
 }
 
 function commandFingerprint(command: AutomationCommand) {
@@ -28,11 +31,24 @@ function commandFingerprint(command: AutomationCommand) {
   });
 }
 
+function isProtocolError(value: unknown): value is AutomationProtocolError {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    "message" in value &&
+    typeof value.code === "string" &&
+    typeof value.message === "string"
+  );
+}
+
 export class AutomationWorkerRuntime {
   private readonly commandCache = new Map<string, CachedCommand>();
   private readonly commandCacheLimit: number;
+  private readonly browser: BrowserAdapter;
   private revision = 0;
   private activeSessionId: string | undefined;
+  private shutdownPromise: Promise<void> | undefined;
 
   constructor(options: AutomationWorkerRuntimeOptions = {}) {
     const commandCacheLimit =
@@ -41,44 +57,68 @@ export class AutomationWorkerRuntime {
       throw new Error("Command cache limit must be a positive integer.");
     }
     this.commandCacheLimit = commandCacheLimit;
+    this.browser = options.browser ?? new PlaywrightChromeAdapter();
   }
 
   getRevision() {
     return this.revision;
   }
 
-  handle(input: unknown): AutomationResponse {
+  shutdown() {
+    this.shutdownPromise ??= this.browser.close().catch(() => undefined);
+    return this.shutdownPromise;
+  }
+
+  handle(input: unknown): Promise<AutomationResponse> {
     const validation = validateAutomationCommand(input);
     if (!validation.ok) {
-      return this.errorResponse(
-        validation.commandId,
-        validation.error.code,
-        validation.error.message,
+      return Promise.resolve(
+        this.errorResponse(
+          validation.commandId,
+          validation.error.code,
+          validation.error.message,
+        ),
       );
     }
 
     const { command } = validation;
     const fingerprint = commandFingerprint(command);
     const cached = this.commandCache.get(command.commandId);
-
     if (cached) {
-      if (cached.fingerprint === fingerprint) {
-        return cached.response;
-      }
-
-      return this.errorResponse(
-        command.commandId,
-        "COMMAND_ID_CONFLICT",
-        "The command identifier has already been used for different content.",
-      );
+      return cached.fingerprint === fingerprint
+        ? cached.response
+        : Promise.resolve(
+            this.errorResponse(
+              command.commandId,
+              "COMMAND_ID_CONFLICT",
+              "The command identifier has already been used for different content.",
+            ),
+          );
     }
 
-    const response = this.execute(command);
+    const response = this.executeSafely(command);
     this.cache(command.commandId, fingerprint, response);
     return response;
   }
 
-  private execute(command: AutomationCommand): AutomationResponse {
+  private async executeSafely(command: AutomationCommand) {
+    try {
+      return await this.execute(command);
+    } catch (error) {
+      if (isProtocolError(error)) {
+        return this.errorResponse(command.commandId, error.code, error.message);
+      }
+      return this.errorResponse(
+        command.commandId,
+        "INTERNAL_WORKER_ERROR",
+        "The worker could not complete the command.",
+      );
+    }
+  }
+
+  private async execute(
+    command: AutomationCommand,
+  ): Promise<AutomationResponse> {
     if (command.commandType === "worker:ping") {
       return this.successResponse(command.commandId, {
         available: true,
@@ -87,16 +127,19 @@ export class AutomationWorkerRuntime {
         lifecycleState: "ready",
       });
     }
-
     if (command.commandType === "session:get-status") {
       return this.successResponse(command.commandId, {
         active: this.activeSessionId !== undefined,
-        ...(this.activeSessionId
-          ? { sessionId: this.activeSessionId }
-          : undefined),
+        ...(this.activeSessionId ? { sessionId: this.activeSessionId } : {}),
         lifecycleState: "ready",
         revision: this.revision,
       });
+    }
+    if (command.commandType === "browser:get-status") {
+      return this.successResponse(
+        command.commandId,
+        this.browser.getStatus(this.revision),
+      );
     }
 
     if (command.expectedRevision !== this.revision) {
@@ -115,7 +158,6 @@ export class AutomationWorkerRuntime {
           "An automation session is already active.",
         );
       }
-
       this.activeSessionId = command.payload.sessionId;
       this.revision += 1;
       return this.successResponse(command.commandId, {
@@ -128,10 +170,74 @@ export class AutomationWorkerRuntime {
       return this.errorResponse(
         command.commandId,
         "NO_ACTIVE_SESSION",
-        "No automation session is active.",
+        "Initialize an automation session first.",
       );
     }
 
+    if (command.commandType === "browser:launch") {
+      const status = this.browser.getStatus(this.revision);
+      if (
+        status.contextActive ||
+        status.lifecycleState === "launching" ||
+        status.lifecycleState === "navigating" ||
+        status.lifecycleState === "closing"
+      ) {
+        return this.errorResponse(
+          command.commandId,
+          "BROWSER_ALREADY_ACTIVE",
+          "Google Chrome is already active.",
+        );
+      }
+      await this.browser.launch(command.payload);
+      this.revision += 1;
+      return this.successResponse(command.commandId, {
+        lifecycleState: "ready",
+        contextActive: true,
+        pageAvailable: true,
+      });
+    }
+
+    if (command.commandType === "page:inspect-url") {
+      const status = this.browser.getStatus(this.revision);
+      if (
+        status.lifecycleState !== "ready" ||
+        !status.contextActive ||
+        !status.pageAvailable
+      ) {
+        return this.errorResponse(
+          command.commandId,
+          status.lifecycleState === "failed"
+            ? "BROWSER_UNEXPECTEDLY_CLOSED"
+            : "BROWSER_UNAVAILABLE",
+          status.lifecycleState === "failed"
+            ? "Google Chrome closed unexpectedly. Launch it again to continue."
+            : "Launch Google Chrome before inspecting a URL.",
+        );
+      }
+      const nextRevision = this.revision + 1;
+      const snapshot = await this.browser.inspect(
+        command.payload.url,
+        nextRevision,
+      );
+      this.revision = nextRevision;
+      return this.successResponse(command.commandId, snapshot);
+    }
+
+    if (command.commandType === "browser:close") {
+      const status = this.browser.getStatus(this.revision);
+      const alreadyClosed =
+        !status.contextActive && status.lifecycleState === "closed";
+      await this.browser.close();
+      if (!alreadyClosed) this.revision += 1;
+      return this.successResponse(command.commandId, {
+        lifecycleState: "closed",
+        contextActive: false,
+        pageAvailable: false,
+        alreadyClosed,
+      });
+    }
+
+    await this.browser.close();
     const closedSessionId = this.activeSessionId;
     this.activeSessionId = undefined;
     this.revision += 1;
@@ -171,15 +277,12 @@ export class AutomationWorkerRuntime {
   private cache(
     commandId: string,
     fingerprint: string,
-    response: AutomationResponse,
+    response: Promise<AutomationResponse>,
   ) {
     if (this.commandCache.size >= this.commandCacheLimit) {
       const oldestCommandId = this.commandCache.keys().next().value;
-      if (oldestCommandId) {
-        this.commandCache.delete(oldestCommandId);
-      }
+      if (oldestCommandId) this.commandCache.delete(oldestCommandId);
     }
-
     this.commandCache.set(commandId, { fingerprint, response });
   }
 }

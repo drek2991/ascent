@@ -17,10 +17,15 @@ describe("shared IPC contracts", () => {
       initializeAutomationSession: "automation:initialize-session",
       getAutomationSessionStatus: "automation:get-session-status",
       closeAutomationSession: "automation:close-session",
+      launchBrowser: "automation:launch-browser",
+      getBrowserStatus: "automation:get-browser-status",
+      inspectApplicationUrl: "automation:inspect-url",
+      closeBrowser: "automation:close-browser",
     });
     expect(Object.values(IPC_CHANNELS)).not.toContain(
       "automation:send-worker-command",
     );
+    expect(Object.values(IPC_CHANNELS)).not.toContain("automation:evaluate");
     expectTypeOf<AllowedIpcChannel>().toEqualTypeOf<
       | "app:get-metadata"
       | "app:health-check"
@@ -30,6 +35,10 @@ describe("shared IPC contracts", () => {
       | "automation:initialize-session"
       | "automation:get-session-status"
       | "automation:close-session"
+      | "automation:launch-browser"
+      | "automation:get-browser-status"
+      | "automation:inspect-url"
+      | "automation:close-browser"
     >();
   });
 

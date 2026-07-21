@@ -2,6 +2,10 @@ import type {
   AutomationOperationResult,
   AutomationSessionStatus,
   AutomationWorkerStatus,
+  BrowserCloseResult,
+  BrowserLaunchResult,
+  BrowserStatusResult,
+  PageInspectionSnapshot,
   SessionCloseResult,
   SessionInitializeResult,
 } from "./automation-protocol";
@@ -15,21 +19,21 @@ export const IPC_CHANNELS = {
   initializeAutomationSession: "automation:initialize-session",
   getAutomationSessionStatus: "automation:get-session-status",
   closeAutomationSession: "automation:close-session",
+  launchBrowser: "automation:launch-browser",
+  getBrowserStatus: "automation:get-browser-status",
+  inspectApplicationUrl: "automation:inspect-url",
+  closeBrowser: "automation:close-browser",
 } as const;
 
 export type AllowedIpcChannel =
   (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
-
 export type ApplicationMetadataRequest = Readonly<Record<string, never>>;
-
 export interface ApplicationMetadataResponse {
   name: string;
   version: string;
   scope: "Job Auto-Applier MVP";
 }
-
 export type HealthCheckRequest = Readonly<Record<string, never>>;
-
 export interface HealthCheckResponse {
   ok: true;
   service: "electron-main";
@@ -56,4 +60,10 @@ export interface AscentApi {
   closeAutomationSession(): Promise<
     AutomationOperationResult<SessionCloseResult>
   >;
+  launchBrowser(): Promise<AutomationOperationResult<BrowserLaunchResult>>;
+  getBrowserStatus(): Promise<AutomationOperationResult<BrowserStatusResult>>;
+  inspectApplicationUrl(
+    url: string,
+  ): Promise<AutomationOperationResult<PageInspectionSnapshot>>;
+  closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>>;
 }

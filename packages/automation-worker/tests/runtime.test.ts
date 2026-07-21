@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import type {
+  BrowserStatusResult,
+  PageInspectionSnapshot,
+} from "@ascent/shared";
+import { describe, expect, it, vi } from "vitest";
 import { AUTOMATION_PROTOCOL_VERSION } from "@ascent/shared";
+import type { BrowserAdapter } from "../src/browser";
 import { AutomationWorkerRuntime } from "../src";
 
 function command(
@@ -18,99 +23,279 @@ function command(
   };
 }
 
+class FakeBrowser implements BrowserAdapter {
+  lifecycleState: BrowserStatusResult["lifecycleState"] = "closed";
+  contextActive = false;
+  pageAvailable = false;
+  launch = vi.fn(async () => {
+    this.lifecycleState = "ready";
+    this.contextActive = true;
+    this.pageAvailable = true;
+  });
+  close = vi.fn(async () => {
+    this.lifecycleState = "closed";
+    this.contextActive = false;
+    this.pageAvailable = false;
+  });
+  inspect = vi.fn(
+    async (url: string, revision: number): Promise<PageInspectionSnapshot> => ({
+      requestedUrl: url,
+      finalUrl: url,
+      title: "Example",
+      inspectedAt: "2026-07-21T12:01:00.000Z",
+      navigationOutcome: "loaded",
+      httpStatus: 200,
+      secure: true,
+      formCount: 0,
+      visibleFieldCount: 0,
+      visibleButtonCount: 0,
+      visibleLinkCount: 1,
+      headings: ["Example Domain"],
+      fields: [],
+      probableAts: "unknown",
+      atsEvidence: [],
+      revision,
+    }),
+  );
+
+  getStatus(revision: number): BrowserStatusResult {
+    return {
+      lifecycleState: this.lifecycleState,
+      contextActive: this.contextActive,
+      pageAvailable: this.pageAvailable,
+      revision,
+    };
+  }
+}
+
+async function initialize(runtime: AutomationWorkerRuntime) {
+  return runtime.handle(
+    command("initialize-1", "session:initialize", 0, {
+      sessionId: "session-1",
+    }),
+  );
+}
+
 describe("automation worker runtime", () => {
-  it("returns availability without incrementing revision", () => {
-    const runtime = new AutomationWorkerRuntime();
-    const response = runtime.handle(command("ping-1", "worker:ping", null));
+  it("returns availability without incrementing revision", async () => {
+    const runtime = new AutomationWorkerRuntime({ browser: new FakeBrowser() });
+    const response = await runtime.handle(
+      command("ping-1", "worker:ping", null),
+    );
 
     expect(response).toMatchObject({ status: "success", revision: 0 });
     expect(runtime.getRevision()).toBe(0);
   });
 
-  it("initializes once and returns the original response for a duplicate", () => {
-    const runtime = new AutomationWorkerRuntime();
-    const initialize = command("initialize-1", "session:initialize", 0, {
-      sessionId: "session-1",
+  it("requires an active session for browser commands", async () => {
+    const runtime = new AutomationWorkerRuntime({ browser: new FakeBrowser() });
+
+    await expect(
+      runtime.handle(
+        command("launch-1", "browser:launch", 0, {
+          profilePath: "/trusted/profile",
+          chromeExecutablePath: "/chrome",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "NO_ACTIVE_SESSION" },
+    });
+    await expect(
+      runtime.handle(
+        command("inspect-1", "page:inspect-url", 0, {
+          url: "https://example.com",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "NO_ACTIVE_SESSION" },
+    });
+  });
+
+  it("launches once with trusted configuration and keeps status read-only", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    const launch = command("launch-1", "browser:launch", 1, {
+      profilePath: "/trusted/profile",
+      chromeExecutablePath: "/trusted/chrome",
     });
 
-    const first = runtime.handle(initialize);
-    const duplicate = runtime.handle(initialize);
+    const first = await runtime.handle(launch);
+    const duplicate = await runtime.handle(launch);
+    const status = await runtime.handle(
+      command("browser-status-1", "browser:get-status", null),
+    );
 
-    expect(first).toMatchObject({ status: "success", revision: 1 });
+    expect(first).toMatchObject({ status: "success", revision: 2 });
     expect(duplicate).toEqual(first);
-    expect(runtime.getRevision()).toBe(1);
-  });
-
-  it("rejects conflicting command IDs and stale revisions", () => {
-    const runtime = new AutomationWorkerRuntime();
-    runtime.handle(
-      command("command-1", "session:initialize", 0, {
-        sessionId: "session-1",
-      }),
-    );
-
-    expect(
-      runtime.handle(command("command-1", "session:close", 1)),
-    ).toMatchObject({
-      status: "error",
-      error: { code: "COMMAND_ID_CONFLICT" },
+    expect(status).toMatchObject({ status: "success", revision: 2 });
+    expect(browser.launch).toHaveBeenCalledOnce();
+    expect(browser.launch).toHaveBeenCalledWith({
+      profilePath: "/trusted/profile",
+      chromeExecutablePath: "/trusted/chrome",
     });
-    expect(
-      runtime.handle(command("command-2", "session:close", 0)),
-    ).toMatchObject({
-      status: "error",
-      error: { code: "REVISION_CONFLICT" },
-    });
-    expect(runtime.getRevision()).toBe(1);
-  });
-
-  it("keeps reads stable and closes exactly once", () => {
-    const runtime = new AutomationWorkerRuntime();
-    runtime.handle(
-      command("initialize-1", "session:initialize", 0, {
-        sessionId: "session-1",
-      }),
-    );
-    const status = runtime.handle(
-      command("status-1", "session:get-status", null),
-    );
-    const close = runtime.handle(command("close-1", "session:close", 1));
-    const duplicate = runtime.handle(command("close-1", "session:close", 1));
-
-    expect(status).toMatchObject({ status: "success", revision: 1 });
-    expect(close).toMatchObject({ status: "success", revision: 2 });
-    expect(duplicate).toEqual(close);
     expect(runtime.getRevision()).toBe(2);
   });
 
-  it("returns structured version, command, payload, and domain errors", () => {
-    const runtime = new AutomationWorkerRuntime();
+  it("inspects once, rejects stale revisions, and detects conflicting IDs", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-1", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+    const inspect = command("inspect-1", "page:inspect-url", 2, {
+      url: "https://example.com",
+    });
 
-    expect(
+    const first = await runtime.handle(inspect);
+    const duplicate = await runtime.handle(inspect);
+
+    expect(first).toMatchObject({ status: "success", revision: 3 });
+    expect(duplicate).toEqual(first);
+    expect(browser.inspect).toHaveBeenCalledOnce();
+    await expect(
+      runtime.handle(command("close-stale", "browser:close", 2)),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "REVISION_CONFLICT" },
+    });
+    await expect(
+      runtime.handle(command("inspect-1", "browser:close", 3)),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "COMMAND_ID_CONFLICT" },
+    });
+  });
+
+  it("closes safely, increments once for state change, and is idempotent", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-1", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+
+    const close = command("browser-close-1", "browser:close", 2);
+    const first = await runtime.handle(close);
+    const duplicate = await runtime.handle(close);
+    const alreadyClosed = await runtime.handle(
+      command("browser-close-2", "browser:close", 3),
+    );
+
+    expect(first).toMatchObject({
+      status: "success",
+      revision: 3,
+      result: { alreadyClosed: false },
+    });
+    expect(duplicate).toEqual(first);
+    expect(alreadyClosed).toMatchObject({
+      status: "success",
+      revision: 3,
+      result: { alreadyClosed: true },
+    });
+    expect(browser.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("cleans up the browser on session close and worker shutdown", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-1", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+
+    await expect(
+      runtime.handle(command("session-close-1", "session:close", 2)),
+    ).resolves.toMatchObject({ status: "success", revision: 3 });
+    expect(browser.close).toHaveBeenCalledOnce();
+
+    browser.lifecycleState = "ready";
+    browser.contextActive = true;
+    browser.pageAvailable = true;
+    await runtime.shutdown();
+    await runtime.shutdown();
+    expect(browser.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns controlled launch and unexpected-close errors", async () => {
+    const browser = new FakeBrowser();
+    browser.launch.mockRejectedValueOnce({
+      code: "CHROME_NOT_INSTALLED",
+      message: "Google Chrome is not installed in the expected location.",
+    });
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+
+    await expect(
+      runtime.handle(
+        command("launch-1", "browser:launch", 1, {
+          profilePath: "/trusted/profile",
+          chromeExecutablePath: "/missing/chrome",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      revision: 1,
+      error: { code: "CHROME_NOT_INSTALLED" },
+    });
+
+    browser.lifecycleState = "failed";
+    await expect(
+      runtime.handle(
+        command("inspect-1", "page:inspect-url", 1, {
+          url: "https://example.com",
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "BROWSER_UNEXPECTEDLY_CLOSED" },
+    });
+  });
+
+  it("returns structured version, command, payload, and domain errors", async () => {
+    const runtime = new AutomationWorkerRuntime({ browser: new FakeBrowser() });
+
+    await expect(
       runtime.handle({
         ...command("v", "worker:ping", null),
         protocolVersion: 2,
       }),
-    ).toMatchObject({
+    ).resolves.toMatchObject({
       status: "error",
       error: { code: "UNSUPPORTED_PROTOCOL_VERSION" },
     });
-    expect(runtime.handle(command("u", "browser:launch", null))).toMatchObject({
+    await expect(
+      runtime.handle(command("u", "page:evaluate", null)),
+    ).resolves.toMatchObject({
       status: "error",
       error: { code: "UNKNOWN_COMMAND_TYPE" },
     });
-    expect(
+    await expect(
       runtime.handle(
         command("i", "session:initialize", 0, {
           sessionId: "",
           url: "https://example.com",
         }),
       ),
-    ).toMatchObject({
+    ).resolves.toMatchObject({
       status: "error",
       error: { code: "INVALID_COMMAND_PAYLOAD" },
     });
-    expect(runtime.handle(command("c", "session:close", 0))).toMatchObject({
+    await expect(
+      runtime.handle(command("c", "session:close", 0)),
+    ).resolves.toMatchObject({
       status: "error",
       error: { code: "NO_ACTIVE_SESSION" },
     });

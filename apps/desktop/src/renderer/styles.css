@@ -105,7 +105,8 @@ h2 {
   font-size: 1.35rem;
 }
 
-.worker-section {
+.worker-section,
+.browser-section {
   margin-top: 36px;
 }
 
@@ -157,6 +158,97 @@ h2 {
 
 .worker-actions button:not(:disabled):hover {
   background: #f2f5f3;
+}
+
+.url-field {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+  color: #4f5c55;
+  font-weight: 650;
+}
+
+.url-field input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid #aeb9b1;
+  border-radius: 8px;
+  color: #26352d;
+}
+
+.inspect-button {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 10px;
+  border: 1px solid #315440;
+  border-radius: 8px;
+  background: #315440;
+  color: #ffffff;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.inspect-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.inspection-result {
+  margin-top: 24px;
+  padding: 18px;
+  border: 1px solid #d8ddd9;
+  border-radius: 10px;
+  background: #f8faf8;
+}
+
+.inspection-result h3 {
+  margin: 0 0 16px;
+  font-size: 1rem;
+}
+
+.inspection-grid {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.inspection-grid div {
+  min-width: 0;
+}
+
+.inspection-grid dt {
+  color: #52615a;
+  font-size: 0.8rem;
+}
+
+.inspection-grid dd {
+  overflow-wrap: anywhere;
+  margin: 3px 0 0;
+  color: #26352d;
+}
+
+.field-list {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.field-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 8px;
+  border-top: 1px solid #d8ddd9;
+}
+
+.field-list span {
+  color: #52615a;
+  font-size: 0.85rem;
+  text-align: right;
 }
 
 .operational-error {

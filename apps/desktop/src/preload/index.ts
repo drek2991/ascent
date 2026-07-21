@@ -6,7 +6,11 @@ import {
   type AutomationOperationResult,
   type AutomationSessionStatus,
   type AutomationWorkerStatus,
+  type BrowserCloseResult,
+  type BrowserLaunchResult,
+  type BrowserStatusResult,
   type HealthCheckResponse,
+  type PageInspectionSnapshot,
   type SessionCloseResult,
   type SessionInitializeResult,
 } from "@ascent/shared";
@@ -43,6 +47,22 @@ const ascentApi: AscentApi = Object.freeze({
   closeAutomationSession: () =>
     ipcRenderer.invoke(IPC_CHANNELS.closeAutomationSession) as Promise<
       AutomationOperationResult<SessionCloseResult>
+    >,
+  launchBrowser: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.launchBrowser) as Promise<
+      AutomationOperationResult<BrowserLaunchResult>
+    >,
+  getBrowserStatus: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.getBrowserStatus) as Promise<
+      AutomationOperationResult<BrowserStatusResult>
+    >,
+  inspectApplicationUrl: (url: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.inspectApplicationUrl, url) as Promise<
+      AutomationOperationResult<PageInspectionSnapshot>
+    >,
+  closeBrowser: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.closeBrowser) as Promise<
+      AutomationOperationResult<BrowserCloseResult>
     >,
 });
 
