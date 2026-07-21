@@ -1,36 +1,74 @@
 # Ascent
 
-Ascent is a desktop-first macOS job application assistant that reduces repetitive application work while preserving explicit user control. Its two product pillars are assisted job application automation and actionable job tracking with dashboard management.
+Ascent is a desktop-first macOS job application assistant. The active product scope is the **Job Auto-Applier MVP**. Dashboard and job-tracking functionality are deferred to the later MLP portion and are not implemented in this scaffold.
 
-## Status
+M0-001 establishes the Electron application foundation only. Browser automation, Chrome launching, ATS behavior, submission, persistence, authentication, and dashboard functionality are not implemented.
 
-Discovery, high-level architecture, domain and state models, ATS adapter architecture, technology choices, and dashboard direction are approved. Figma design work is next. **Implementation has not started**, and this repository currently contains documentation only.
+## Prerequisites
 
-## Core workflows
+- Node.js 22.13.x (the current verified version is 22.13.1)
+- npm 10.9.x (the current verified version is 10.9.2)
+- macOS for later visible desktop validation; headless checks run on Linux
 
-- **Manual tracking:** Add a Job from an application URL, track it without automation, apply independently, mark it submitted, manage hiring stages and tasks, and review its timeline. Unsupported ATS applications remain fully trackable.
-- **Assisted application:** `Apply` starts browser automation, `Review Changes` opens an editable local replica, `Approve` freezes the exact application, and `Submit` remains a separate final action. `Edit Application` revokes approval and reopens editing.
+Dependencies are installed locally. Do not use global packages or `sudo`.
 
-Zero unintended submissions is a non-negotiable product requirement.
+## Install
 
-## MLP context
+```bash
+npm install
+```
 
-The minimum lovable product (MLP) is designed for one authorized user, primarily the project owner, on macOS with installed Google Chrome as the only supported browser. The MLP budget must remain exactly zero. The dashboard and tracker are first-class requirements alongside automation.
+`package-lock.json` pins the complete dependency graph.
 
-## Architecture at a glance
+## Commands
 
-The approved desktop stack is Electron Forge, React, TypeScript, and Vite. Playwright controls an application-owned persistent profile in installed Google Chrome, with visible automation running outside the renderer. SQLite supports active local state and recovery; Supabase provides authenticated durable records and private document storage. AI assistance is narrowly routed through a Supabase Edge Function to the Groq free tier with Zero Data Retention.
+```bash
+npm run dev          # Start Electron development mode; requires a graphical environment
+npm run build        # Compile every workspace and desktop Vite bundle
+npm run package      # Package Electron after its platform runtime is available
+npm run typecheck    # Strict TypeScript checks across every workspace
+npm run lint         # ESLint checks across the repository
+npm run format       # Apply Prettier formatting
+npm run format:check # Verify formatting
+npm run test         # Run focused Vitest checks
+```
 
-See [docs/architecture.md](docs/architecture.md) for the approved boundaries and technology selections.
+Build, typecheck, lint, format checking, and tests are suitable for the headless Linux container. `npm run dev` requires a display server and is therefore reserved for visible validation on a physical Mac or another graphical environment. `npm run package` additionally requires Electron's platform runtime download and is separate from the required headless build check.
 
-## Documentation map
+## Repository structure
 
-- [Project overview](docs/project-overview.md) — product purpose, users, workflows, and priorities
-- [MLP scope](docs/mlp-scope.md) — included, deferred, and excluded capabilities
-- [Architecture](docs/architecture.md) — approved system, domain, state, and automation direction
-- [Backlog](docs/backlog.md) — work grouped by planning horizon
-- [Progress](docs/progress.md) — current phase status
-- [Decision log](docs/decisions.md) — compact record of locked decisions
-- [Team roles](team/roles/) — responsibilities and authority boundaries
-- [Design workflow](design/README.md) — design sources of truth and handoff rules
-- [Shared AI instructions](CLAUDE.md) — repository-wide operating rules
+```text
+apps/
+  desktop/
+    src/
+      main/                 Electron main process
+      preload/              Narrow contextBridge boundary
+      renderer/             React application shell
+    tests/                  Desktop boundary tests
+packages/
+  shared/
+    src/                    Shared IPC contracts and types
+    tests/                  Contract tests
+  automation-worker/
+    src/                    Compilable worker placeholder
+    tests/                  Placeholder boundary tests
+docs/                       Approved product documentation
+team/roles/                 Role responsibilities
+```
+
+## Architecture and trust boundaries
+
+- The **renderer** contains untrusted UI code. It has no direct Electron, Node.js, filesystem, shell, child-process, environment-variable, or browser-session access.
+- The **preload** script exposes only the typed `window.ascent` API through `contextBridge`.
+- The **main process** owns privileged desktop operations and registers an explicit IPC channel allowlist.
+- Future Playwright automation will run in a separate worker. M0-001 contains no Playwright dependency, browser launch code, worker process spawning, or command protocol; worker isolation and protocols belong to M0-002.
+- Credentials, browser cookies, ATS sessions, and browser profiles must never be exposed to the renderer.
+- Future dashboard compatibility must not cause dashboard functionality to enter the active Job Auto-Applier MVP scope.
+
+The desktop window uses context isolation, sandboxing, disabled Node integration, enabled web security, restrictive development/production Content Security Policies, denied permission requests, blocked unexpected navigation, and denied new-window creation. No broad external URL-opening behavior exists.
+
+## Current validation limits
+
+The remote Linux LQCloud container can verify installation, compilation, linting, formatting, and tests without launching a GUI. Electron packaging can also run headlessly after the pinned platform runtime is available; this session's runtime download was blocked by the container network, so package assembly remains part of physical-Mac validation. A visible Electron launch and macOS-specific behavior are also pending on that Mac. Signing and notarization are not part of M0-001.
+
+See [the approved architecture](docs/architecture.md) for the long-term system direction. The current code intentionally stops at the application shell: **browser automation has not been implemented in M0-001**.
