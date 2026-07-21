@@ -1,6 +1,20 @@
+import type {
+  AutomationOperationResult,
+  AutomationSessionStatus,
+  AutomationWorkerStatus,
+  SessionCloseResult,
+  SessionInitializeResult,
+} from "./automation-protocol";
+
 export const IPC_CHANNELS = {
   getApplicationMetadata: "app:get-metadata",
   healthCheck: "app:health-check",
+  startAutomationWorker: "automation:start-worker",
+  stopAutomationWorker: "automation:stop-worker",
+  getAutomationWorkerStatus: "automation:get-worker-status",
+  initializeAutomationSession: "automation:initialize-session",
+  getAutomationSessionStatus: "automation:get-session-status",
+  closeAutomationSession: "automation:close-session",
 } as const;
 
 export type AllowedIpcChannel =
@@ -26,4 +40,20 @@ export interface AscentApi {
     request?: ApplicationMetadataRequest,
   ): Promise<ApplicationMetadataResponse>;
   healthCheck(request?: HealthCheckRequest): Promise<HealthCheckResponse>;
+  startAutomationWorker(): Promise<
+    AutomationOperationResult<AutomationWorkerStatus>
+  >;
+  stopAutomationWorker(): Promise<
+    AutomationOperationResult<AutomationWorkerStatus>
+  >;
+  getAutomationWorkerStatus(): Promise<AutomationWorkerStatus>;
+  initializeAutomationSession(): Promise<
+    AutomationOperationResult<SessionInitializeResult>
+  >;
+  getAutomationSessionStatus(): Promise<
+    AutomationOperationResult<AutomationSessionStatus>
+  >;
+  closeAutomationSession(): Promise<
+    AutomationOperationResult<SessionCloseResult>
+  >;
 }

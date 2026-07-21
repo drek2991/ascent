@@ -1,18 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { AUTOMATION_WORKER_STATUS } from "../src";
 
 const packageJsonPath = fileURLToPath(
   new URL("../package.json", import.meta.url),
 );
 
-describe("automation worker boundary", () => {
-  it("remains an explicit unimplemented placeholder", () => {
-    expect(AUTOMATION_WORKER_STATUS).toBe("not-implemented");
-  });
-
-  it("does not declare Playwright", async () => {
+describe("automation worker package boundary", () => {
+  it("does not declare Playwright or browser dependencies", async () => {
     const packageJson = JSON.parse(
       await readFile(packageJsonPath, "utf8"),
     ) as Record<string, unknown>;
@@ -20,8 +15,9 @@ describe("automation worker boundary", () => {
       dependencies: packageJson.dependencies,
       devDependencies: packageJson.devDependencies,
       optionalDependencies: packageJson.optionalDependencies,
-    });
+    }).toLowerCase();
 
-    expect(dependencyText.toLowerCase()).not.toContain("playwright");
+    expect(dependencyText).not.toContain("playwright");
+    expect(dependencyText).not.toContain("chromium");
   });
 });

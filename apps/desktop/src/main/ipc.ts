@@ -1,11 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { app, type IpcMain } from "electron";
 import {
   IPC_CHANNELS,
   type ApplicationMetadataResponse,
   type HealthCheckResponse,
 } from "@ascent/shared";
+import type { AutomationWorkerController } from "./automation-worker-controller";
 
-export function registerApplicationIpc(ipcMain: IpcMain) {
+export function registerApplicationIpc(
+  ipcMain: IpcMain,
+  automationWorker: AutomationWorkerController,
+) {
   ipcMain.handle(
     IPC_CHANNELS.getApplicationMetadata,
     (): ApplicationMetadataResponse => ({
@@ -19,4 +24,23 @@ export function registerApplicationIpc(ipcMain: IpcMain) {
     ok: true,
     service: "electron-main",
   }));
+
+  ipcMain.handle(IPC_CHANNELS.startAutomationWorker, () =>
+    automationWorker.start(),
+  );
+  ipcMain.handle(IPC_CHANNELS.stopAutomationWorker, () =>
+    automationWorker.stop(),
+  );
+  ipcMain.handle(IPC_CHANNELS.getAutomationWorkerStatus, () =>
+    automationWorker.getStatus(),
+  );
+  ipcMain.handle(IPC_CHANNELS.initializeAutomationSession, () =>
+    automationWorker.initializeSession(randomUUID()),
+  );
+  ipcMain.handle(IPC_CHANNELS.getAutomationSessionStatus, () =>
+    automationWorker.getSessionStatus(),
+  );
+  ipcMain.handle(IPC_CHANNELS.closeAutomationSession, () =>
+    automationWorker.closeSession(),
+  );
 }

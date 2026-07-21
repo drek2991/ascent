@@ -7,11 +7,13 @@
   "main": ".vite/build/main.js",
   "scripts": {
     "dev": "electron-forge start",
-    "build": "vite build --config vite.main.config.ts && vite build --config vite.preload.config.ts && vite build --config vite.renderer.config.ts",
+    "build": "vite build --config vite.main.config.ts && vite build --config vite.preload.config.ts && vite build --config vite.worker.config.ts && vite build --config vite.renderer.config.ts",
+    "prepackage": "npm run build --workspace @ascent/shared && npm run build --workspace @ascent/automation-worker",
     "package": "electron-forge package",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@ascent/automation-worker": "0.0.0",
     "@ascent/shared": "0.0.0",
     "react": "19.2.7",
     "react-dom": "19.2.7"
