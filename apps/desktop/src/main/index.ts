@@ -1,0 +1,63 @@
+import { app, BrowserWindow, ipcMain } from "electron";
+import path from "node:path";
+import { registerApplicationIpc } from "./ipc";
+import { secureWindow } from "./window-security";
+
+declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
+declare const MAIN_WINDOW_VITE_NAME: string;
+
+let applicationIpcRegistered = false;
+
+function getRendererLocation() {
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    return MAIN_WINDOW_VITE_DEV_SERVER_URL;
+  }
+
+  return new URL(
+    path.posix.join("../renderer", MAIN_WINDOW_VITE_NAME, "index.html"),
+    import.meta.url,
+  ).toString();
+}
+
+async function createWindow() {
+  const rendererLocation = getRendererLocation();
+  const mainWindow = new BrowserWindow({
+    width: 960,
+    height: 680,
+    minWidth: 720,
+    minHeight: 520,
+    show: false,
+    webPreferences: {
+      preload: path.join(import.meta.dirname, "preload.js"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  secureWindow(mainWindow, rendererLocation);
+  mainWindow.once("ready-to-show", () => mainWindow.show());
+  await mainWindow.loadURL(rendererLocation);
+}
+
+app.whenReady().then(async () => {
+  if (!applicationIpcRegistered) {
+    registerApplicationIpc(ipcMain);
+    applicationIpcRegistered = true;
+  }
+
+  await createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      void createWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

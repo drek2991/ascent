@@ -1,0 +1,10 @@
+**/.vite/
+**/coverage/
+**/dist/
+**/node_modules/
+**/out/
+design/
+docs/
+team/
+CLAUDE.md
+package-lock.json
