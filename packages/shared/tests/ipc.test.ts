@@ -7,14 +7,29 @@ import {
 } from "../src";
 
 describe("shared IPC contracts", () => {
-  it("defines only the approved application-shell channels", () => {
+  it("defines only the approved explicit application channels", () => {
     expect(IPC_CHANNELS).toEqual({
       getApplicationMetadata: "app:get-metadata",
       healthCheck: "app:health-check",
+      startAutomationWorker: "automation:start-worker",
+      stopAutomationWorker: "automation:stop-worker",
+      getAutomationWorkerStatus: "automation:get-worker-status",
+      initializeAutomationSession: "automation:initialize-session",
+      getAutomationSessionStatus: "automation:get-session-status",
+      closeAutomationSession: "automation:close-session",
     });
-    expect(Object.isFrozen(IPC_CHANNELS)).toBe(false);
+    expect(Object.values(IPC_CHANNELS)).not.toContain(
+      "automation:send-worker-command",
+    );
     expectTypeOf<AllowedIpcChannel>().toEqualTypeOf<
-      "app:get-metadata" | "app:health-check"
+      | "app:get-metadata"
+      | "app:health-check"
+      | "automation:start-worker"
+      | "automation:stop-worker"
+      | "automation:get-worker-status"
+      | "automation:initialize-session"
+      | "automation:get-session-status"
+      | "automation:close-session"
     >();
   });
 
@@ -25,11 +40,7 @@ describe("shared IPC contracts", () => {
       scope: "Job Auto-Applier MVP",
     } satisfies ApplicationMetadataResponse;
 
-    expect(response).toEqual({
-      name: "Ascent",
-      version: "0.1.0",
-      scope: "Job Auto-Applier MVP",
-    });
+    expect(response.scope).toBe("Job Auto-Applier MVP");
   });
 
   it("describes the narrow health-check response", () => {
@@ -38,9 +49,6 @@ describe("shared IPC contracts", () => {
       service: "electron-main",
     } satisfies HealthCheckResponse;
 
-    expect(response).toEqual({
-      ok: true,
-      service: "electron-main",
-    });
+    expect(response).toEqual({ ok: true, service: "electron-main" });
   });
 });

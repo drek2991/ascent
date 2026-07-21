@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "pretest": "npm run build --workspace @ascent/shared && npm run build --workspace @ascent/automation-worker",
     "test": "vitest run"
   },
   "devDependencies": {

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain } from "electron";
 import path from "node:path";
+import { AutomationWorkerController } from "./automation-worker-controller";
 import { registerApplicationIpc } from "./ipc";
 import { secureWindow } from "./window-security";
 
@@ -7,6 +8,10 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 let applicationIpcRegistered = false;
+let shutdownInProgress = false;
+const automationWorker = new AutomationWorkerController({
+  workerPath: path.join(import.meta.dirname, "automation-worker.cjs"),
+});
 
 function getRendererLocation() {
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
@@ -43,7 +48,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   if (!applicationIpcRegistered) {
-    registerApplicationIpc(ipcMain);
+    registerApplicationIpc(ipcMain, automationWorker);
     applicationIpcRegistered = true;
   }
 
@@ -54,6 +59,13 @@ app.whenReady().then(async () => {
       void createWindow();
     }
   });
+});
+
+app.on("before-quit", (event) => {
+  if (shutdownInProgress) return;
+  event.preventDefault();
+  shutdownInProgress = true;
+  void automationWorker.stop().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {
