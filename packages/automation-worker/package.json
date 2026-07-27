@@ -15,7 +15,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ascent/shared": "0.0.0"
+    "@ascent/shared": "0.0.0",
+    "ipaddr.js": "2.4.0",
+    "playwright-core": "1.61.1"
   },
   "devDependencies": {
     "typescript": "5.9.3",

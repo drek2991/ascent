@@ -39,6 +39,45 @@ function ready(child: FakeChild) {
 }
 
 describe("automation worker controller", () => {
+  it("attaches only trusted controller browser configuration", async () => {
+    const child = new FakeChild();
+    const controller = new AutomationWorkerController({
+      workerPath: "/worker.cjs",
+      forkWorker: () => child,
+      createId: () => "launch-1",
+      now: () => "2026-07-21T12:00:00.000Z",
+      browserProfilePath: "/trusted/ascent-profile",
+      chromeExecutablePath: "/trusted/google-chrome",
+    });
+    const started = controller.start();
+    ready(child);
+    await started;
+
+    const pending = controller.launchBrowser();
+    expect(child.sent).toContainEqual({
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "launch-1",
+      commandType: "browser:launch",
+      expectedRevision: 0,
+      issuedAt: "2026-07-21T12:00:00.000Z",
+      payload: {
+        profilePath: "/trusted/ascent-profile",
+        chromeExecutablePath: "/trusted/google-chrome",
+      },
+    });
+    child.emit("message", {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "launch-1",
+      status: "error",
+      revision: 0,
+      error: { code: "NO_ACTIVE_SESSION", message: "Initialize first." },
+    });
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: { code: "NO_ACTIVE_SESSION" },
+    });
+  });
+
   it("deduplicates concurrent starts and repeated stops", async () => {
     const child = new FakeChild();
     const forkWorker = vi.fn(() => child);

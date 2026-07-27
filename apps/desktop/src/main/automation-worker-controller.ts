@@ -12,6 +12,10 @@ import {
   type AutomationResponse,
   type AutomationSessionStatus,
   type AutomationWorkerStatus,
+  type BrowserCloseResult,
+  type BrowserLaunchResult,
+  type BrowserStatusResult,
+  type PageInspectionSnapshot,
   type SessionCloseResult,
   type SessionInitializeResult,
   type WorkerPingResult,
@@ -56,11 +60,14 @@ export interface AutomationWorkerControllerOptions {
   forkWorker?: (workerPath: string) => AutomationWorkerChild;
   createId?: () => string;
   now?: () => string;
+  browserProfilePath?: string;
+  chromeExecutablePath?: string;
 }
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 5_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 5_000;
+const BROWSER_COMMAND_TIMEOUT_MS = 45_000;
 
 function protocolError(
   code: AutomationErrorCode,
@@ -175,6 +182,39 @@ export class AutomationWorkerController {
 
   closeSession(): Promise<AutomationOperationResult<SessionCloseResult>> {
     return this.sendCommand("session:close", this.workerRevision, {});
+  }
+
+  launchBrowser(): Promise<AutomationOperationResult<BrowserLaunchResult>> {
+    if (
+      !this.options.browserProfilePath ||
+      !this.options.chromeExecutablePath
+    ) {
+      return Promise.resolve({
+        ok: false,
+        error: protocolError(
+          "CHROME_NOT_INSTALLED",
+          "Google Chrome configuration is unavailable.",
+        ),
+      });
+    }
+    return this.sendCommand("browser:launch", this.workerRevision, {
+      profilePath: this.options.browserProfilePath,
+      chromeExecutablePath: this.options.chromeExecutablePath,
+    });
+  }
+
+  getBrowserStatus(): Promise<AutomationOperationResult<BrowserStatusResult>> {
+    return this.sendCommand("browser:get-status", null, {});
+  }
+
+  inspectUrl(
+    url: string,
+  ): Promise<AutomationOperationResult<PageInspectionSnapshot>> {
+    return this.sendCommand("page:inspect-url", this.workerRevision, { url });
+  }
+
+  closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>> {
+    return this.sendCommand("browser:close", this.workerRevision, {});
   }
 
   private async startWorker(): Promise<
@@ -467,15 +507,20 @@ export class AutomationWorkerController {
     try {
       const response = await new Promise<AutomationResponse>(
         (resolve, reject) => {
-          const timer = setTimeout(() => {
-            this.pendingCommands.delete(commandId);
-            reject(
-              protocolError(
-                "COMMAND_TIMEOUT",
-                "The automation worker command timed out.",
-              ),
-            );
-          }, this.commandTimeoutMs);
+          const timer = setTimeout(
+            () => {
+              this.pendingCommands.delete(commandId);
+              reject(
+                protocolError(
+                  "COMMAND_TIMEOUT",
+                  "The automation worker command timed out.",
+                ),
+              );
+            },
+            commandType === "worker:ping" || commandType.endsWith("get-status")
+              ? this.commandTimeoutMs
+              : Math.max(this.commandTimeoutMs, BROWSER_COMMAND_TIMEOUT_MS),
+          );
 
           this.pendingCommands.set(commandId, {
             commandType,
