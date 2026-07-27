@@ -1,6 +1,6 @@
 import { lookup } from "node:dns/promises";
 import ipaddr from "ipaddr.js";
-import type { AutomationProtocolError } from "@ascent/shared";
+import { controlledAutomationError } from "./errors";
 
 export interface ResolvedAddress {
   address: string;
@@ -14,11 +14,11 @@ export type ResolveHostname = (
 const NON_PUBLIC_DESTINATION_MESSAGE =
   "This URL does not resolve to a public internet destination.";
 
-function destinationError(): AutomationProtocolError {
-  return {
-    code: "NON_PUBLIC_NETWORK_DESTINATION",
-    message: NON_PUBLIC_DESTINATION_MESSAGE,
-  };
+function destinationError() {
+  return controlledAutomationError(
+    "NON_PUBLIC_NETWORK_DESTINATION",
+    NON_PUBLIC_DESTINATION_MESSAGE,
+  );
 }
 
 export function isGloballyRoutableAddress(address: string) {

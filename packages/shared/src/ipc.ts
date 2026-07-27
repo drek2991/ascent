@@ -1,3 +1,4 @@
+import type { ApplicationPageModelV1 } from "./application-page-model";
 import type {
   AutomationOperationResult,
   AutomationSessionStatus,
@@ -22,6 +23,7 @@ export const IPC_CHANNELS = {
   launchBrowser: "automation:launch-browser",
   getBrowserStatus: "automation:get-browser-status",
   inspectApplicationUrl: "automation:inspect-url",
+  getCurrentApplicationPageModel: "automation:get-application-page-model",
   closeBrowser: "automation:close-browser",
 } as const;
 
@@ -65,5 +67,11 @@ export interface AscentApi {
   inspectApplicationUrl(
     url: string,
   ): Promise<AutomationOperationResult<PageInspectionSnapshot>>;
+  getCurrentApplicationPageModel(): Promise<
+    AutomationOperationResult<ApplicationPageModelV1>
+  >;
+  refreshCurrentApplicationPageModel(): Promise<
+    AutomationOperationResult<ApplicationPageModelV1>
+  >;
   closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>>;
 }

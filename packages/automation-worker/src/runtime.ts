@@ -1,15 +1,16 @@
+import { randomUUID } from "node:crypto";
 import {
   AUTOMATION_COMMAND_CACHE_LIMIT,
   AUTOMATION_PROTOCOL_VERSION,
   type AutomationCommand,
   type AutomationErrorCode,
   type AutomationErrorResponse,
-  type AutomationProtocolError,
   type AutomationResponse,
   type AutomationSuccessResponse,
   validateAutomationCommand,
 } from "@ascent/shared";
 import { PlaywrightChromeAdapter, type BrowserAdapter } from "./browser";
+import { isControlledAutomationError } from "./errors";
 
 interface CachedCommand {
   fingerprint: string;
@@ -31,23 +32,13 @@ function commandFingerprint(command: AutomationCommand) {
   });
 }
 
-function isProtocolError(value: unknown): value is AutomationProtocolError {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "code" in value &&
-    "message" in value &&
-    typeof value.code === "string" &&
-    typeof value.message === "string"
-  );
-}
-
 export class AutomationWorkerRuntime {
   private readonly commandCache = new Map<string, CachedCommand>();
   private readonly commandCacheLimit: number;
   private readonly browser: BrowserAdapter;
   private revision = 0;
   private activeSessionId: string | undefined;
+  private executionQueue: Promise<void> = Promise.resolve();
   private shutdownPromise: Promise<void> | undefined;
 
   constructor(options: AutomationWorkerRuntimeOptions = {}) {
@@ -96,8 +87,19 @@ export class AutomationWorkerRuntime {
           );
     }
 
-    const response = this.executeSafely(command);
+    const response = this.enqueueExecution(command);
     this.cache(command.commandId, fingerprint, response);
+    return response;
+  }
+
+  private enqueueExecution(command: AutomationCommand) {
+    const response = this.executionQueue.then(() =>
+      this.executeSafely(command),
+    );
+    this.executionQueue = response.then(
+      () => undefined,
+      () => undefined,
+    );
     return response;
   }
 
@@ -105,7 +107,7 @@ export class AutomationWorkerRuntime {
     try {
       return await this.execute(command);
     } catch (error) {
-      if (isProtocolError(error)) {
+      if (isControlledAutomationError(error)) {
         return this.errorResponse(command.commandId, error.code, error.message);
       }
       return this.errorResponse(
@@ -140,6 +142,33 @@ export class AutomationWorkerRuntime {
         command.commandId,
         this.browser.getStatus(this.revision),
       );
+    }
+    if (command.commandType === "page:get-application-model") {
+      if (!this.activeSessionId) {
+        return this.errorResponse(
+          command.commandId,
+          "NO_ACTIVE_SESSION",
+          "Initialize an automation session first.",
+        );
+      }
+      const status = this.browser.getStatus(this.revision);
+      if (
+        status.lifecycleState !== "ready" ||
+        !status.contextActive ||
+        !status.pageAvailable
+      ) {
+        return this.errorResponse(
+          command.commandId,
+          "NO_LOADED_PAGE",
+          "Load an application page before capturing its model.",
+        );
+      }
+      const model = await this.browser.getApplicationModel(
+        randomUUID(),
+        this.revision,
+        this.activeSessionId,
+      );
+      return this.successResponse(command.commandId, model);
     }
 
     if (command.expectedRevision !== this.revision) {
