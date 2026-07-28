@@ -605,6 +605,109 @@ h2 {
   grid-template-columns: auto 1fr;
 }
 
+.draft-section,
+.fill-plan {
+  margin-top: 22px;
+  padding: 20px;
+  border: 1px solid #cbd3cd;
+  border-radius: 12px;
+  background: #f8faf8;
+}
+
+.draft-section h3,
+.fill-plan h3,
+.plan-group h4 {
+  margin: 0;
+}
+
+.draft-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.draft-control {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid #dce2dd;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #35443c;
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.draft-control input:not([type="checkbox"]),
+.draft-control textarea,
+.draft-control select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #aeb9b1;
+  border-radius: 7px;
+  color: #26352d;
+  font-weight: 400;
+}
+
+.draft-control textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.checkbox-draft {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.draft-classification {
+  color: #607067;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.draft-classification.password,
+.draft-classification.prohibited {
+  color: #8d3737;
+}
+
+.dry-run-notice {
+  padding: 12px;
+  border-left: 3px solid #315440;
+  background: #edf2ee;
+  color: #315440;
+  font-weight: 700;
+}
+
+.plan-group {
+  margin-top: 18px;
+}
+
+.plan-entry-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-entry-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px;
+  border-top: 1px solid #dce2dd;
+  color: #52615a;
+  font-size: 0.8rem;
+}
+
+.plan-entry-list li > div {
+  display: grid;
+  gap: 4px;
+}
+
+.plan-entry-list strong {
+  color: #26352d;
+}
+
 .operational-error {
   margin: 16px 0 0;
   color: #8d3737;

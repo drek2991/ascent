@@ -16,6 +16,8 @@ import {
   type BrowserCloseResult,
   type BrowserLaunchResult,
   type BrowserStatusResult,
+  type CreateFillPlanRequestV1,
+  type FillPlanV1,
   type PageInspectionSnapshot,
   type SessionCloseResult,
   type SessionInitializeResult,
@@ -109,6 +111,19 @@ const WORKER_ERROR_MESSAGES: Record<AutomationErrorCode, string> = {
   MODEL_LIMIT_EXCEEDED: "The application page model exceeded its safe limit.",
   UNSUPPORTED_MODEL_VERSION:
     "The application page model version is unsupported.",
+  STALE_PAGE_INSTANCE:
+    "The application page changed. Capture a new model and try again.",
+  STALE_SNAPSHOT:
+    "The application model snapshot is stale. Refresh and try again.",
+  TARGET_NOT_FOUND: "A proposed answer target is unavailable.",
+  TARGET_ASSOCIATION_INVALID:
+    "A proposed answer does not match the current question.",
+  ANSWER_TYPE_INCOMPATIBLE:
+    "A proposed answer is incompatible with its control.",
+  OPTION_NOT_FOUND: "A proposed option is unavailable.",
+  PROTECTED_FIELD: "Ascent does not accept answers for protected fields.",
+  FILL_PLAN_INVALID: "The fill plan is invalid or exceeds its safe limits.",
+  UNSUPPORTED_FILL_PLAN_VERSION: "The fill-plan version is unsupported.",
   POPUP_BLOCKED: "An unexpected browser window was blocked.",
   DOWNLOAD_BLOCKED: "An unexpected download was blocked.",
 };
@@ -261,6 +276,12 @@ export class AutomationWorkerController {
     AutomationOperationResult<ApplicationPageModelV1>
   > {
     return this.sendCommand("page:get-application-model", null, {});
+  }
+
+  createFillPlan(
+    request: CreateFillPlanRequestV1,
+  ): Promise<AutomationOperationResult<FillPlanV1>> {
+    return this.sendCommand("page:create-fill-plan", null, request);
   }
 
   closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>> {
@@ -531,7 +552,7 @@ export class AutomationWorkerController {
   private async sendCommand<T>(
     commandType: AutomationCommand["commandType"],
     expectedRevision: number | null,
-    payload: Record<string, string> | Record<string, never>,
+    payload: AutomationCommand["payload"],
   ): Promise<AutomationOperationResult<T>> {
     const child = this.child;
     if (this.status.lifecycleState !== "ready" || !child?.connected) {

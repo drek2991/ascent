@@ -9,8 +9,12 @@ import {
   canLaunchBrowser,
   canStartWorker,
   canStopWorker,
+  buildFillPlanRequest,
   countApplicationPageModel,
+  draftControlCategory,
+  describeMissingRequiredReason,
   getApplicationPageModelPresentation,
+  planMatchesModel,
   inspectAndCaptureApplicationPageModel,
   loadShellState,
   refreshApplicationPageModel,
@@ -43,6 +47,7 @@ function createApi(): AscentApi {
     inspectApplicationUrl: vi.fn(),
     getCurrentApplicationPageModel: vi.fn(),
     refreshCurrentApplicationPageModel: vi.fn(),
+    createCurrentPageFillPlan: vi.fn(),
     closeBrowser: vi.fn(),
   };
 }
@@ -76,6 +81,7 @@ describe("renderer shell state", () => {
     expect(Object.keys(api).sort()).toEqual([
       "closeAutomationSession",
       "closeBrowser",
+      "createCurrentPageFillPlan",
       "getApplicationMetadata",
       "getAutomationSessionStatus",
       "getAutomationWorkerStatus",
@@ -515,6 +521,128 @@ describe("renderer shell state", () => {
         expect(copy).not.toMatch(/capture is complete/i);
       }
     }
+  });
+
+  it("binds draft requests and plans to the exact model identity", () => {
+    const model = {
+      applicationPageModelVersion: 1 as const,
+      snapshotId: "snapshot-1",
+      pageInstanceId: "page-1",
+      requestedUrl: "https://example.com/apply",
+      finalUrl: "https://example.com/apply",
+      url: "https://example.com/apply",
+      title: "Application",
+      capturedAt: "2026-07-28T12:00:00.000Z",
+      revision: 3,
+      stabilizationStatus: "stable" as const,
+      probableAts: "unknown" as const,
+      atsEvidence: [],
+      mainPageSummary: {
+        visibleFormCount: 0,
+        visibleQuestionCount: 0,
+        visibleControlCount: 0,
+        visibleActionCount: 0,
+      },
+      forms: [],
+      actions: [],
+      messages: [],
+      frames: [
+        {
+          frameId: "frame",
+          parentFrameId: null,
+          title: "Application",
+          url: "https://example.com/apply",
+          mainFrame: true,
+          sameOrigin: true,
+          accessible: true,
+          inspected: true,
+          warning: null,
+          ungroupedQuestions: [],
+          truncated: false,
+        },
+      ],
+      truncation: {
+        truncated: false,
+        reasons: [],
+        omitted: {
+          forms: 0,
+          sections: 0,
+          questions: 0,
+          controls: 0,
+          options: 0,
+          actions: 0,
+          messages: 0,
+          frames: 0,
+        },
+      },
+    };
+    expect(buildFillPlanRequest(model, new Map())).toEqual({
+      fillPlanVersion: 1,
+      pageInstanceId: "page-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [],
+    });
+    const plan = {
+      pageInstanceId: "page-1",
+      snapshotId: "snapshot-1",
+      workerRevision: 3,
+    };
+    expect(planMatchesModel(plan as never, model)).toBe(true);
+    expect(
+      planMatchesModel({ ...plan, snapshotId: "snapshot-2" } as never, model),
+    ).toBe(false);
+  });
+
+  it("classifies protected and unsupported draft controls conservatively", () => {
+    const binding = (
+      controlType: "password" | "text" | "file" | "combobox",
+      label: string,
+      options: Array<{ id: string }> = [],
+    ) => ({
+      question: { label, disabled: false, readOnly: false },
+      control: {
+        controlType,
+        accessibleName: label,
+        autocomplete: null,
+        disabled: false,
+        readOnly: false,
+        options,
+        truncated: false,
+      },
+    });
+    expect(draftControlCategory(binding("password", "Password") as never)).toBe(
+      "password",
+    );
+    expect(
+      draftControlCategory(binding("text", "Social Security Number") as never),
+    ).toBe("prohibited");
+    expect(draftControlCategory(binding("file", "Resume") as never)).toBe(
+      "manual-only",
+    );
+    expect(draftControlCategory(binding("combobox", "Location") as never)).toBe(
+      "manual-only",
+    );
+    expect(draftControlCategory(binding("text", "Email") as never)).toBe(
+      "supported",
+    );
+    const disabled = binding("text", "Disabled");
+    disabled.control.disabled = true;
+    expect(draftControlCategory(disabled as never)).toBe("prohibited");
+    const readOnly = binding("text", "Read-only");
+    readOnly.control.readOnly = true;
+    expect(draftControlCategory(readOnly as never)).toBe("prohibited");
+  });
+
+  it("presents protected missing-required reasons as manual Chrome work", () => {
+    expect(
+      describeMissingRequiredReason("PASSWORD_MANUAL_ENTRY_REQUIRED"),
+    ).toBe("Manual entry required in Chrome — not accepted by Ascent");
+    expect(
+      describeMissingRequiredReason("PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED"),
+    ).toBe("Protected field requires manual completion in Chrome");
+    expect(describeMissingRequiredReason("EXISTING_ANSWER_UNKNOWN")).toContain(
+      "verify manually",
+    );
   });
 
   it("shortens identifiers and counts frame and section questions", () => {

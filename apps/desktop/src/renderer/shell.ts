@@ -8,6 +8,9 @@ import type {
   AutomationWorkerLifecycleState,
   AutomationWorkerStatus,
   BrowserStatusResult,
+  CreateFillPlanRequestV1,
+  FillPlanV1,
+  ProposedAnswerV1,
 } from "@ascent/shared";
 
 export interface ShellState {
@@ -190,6 +193,118 @@ export function shouldClearApplicationPageModel(
     (previous.session.sessionId !== current.session.sessionId ||
       previous.browser.revision !== current.browser.revision)
   );
+}
+
+export interface DraftControlBinding {
+  question: ApplicationPageModelV1["frames"][number]["ungroupedQuestions"][number];
+  control: ApplicationPageModelV1["frames"][number]["ungroupedQuestions"][number]["controls"][number];
+}
+
+export function listDraftControls(
+  model: ApplicationPageModelV1,
+): DraftControlBinding[] {
+  const controls: DraftControlBinding[] = [];
+  const add = (question: DraftControlBinding["question"]) => {
+    for (const control of question.controls)
+      controls.push({ question, control });
+  };
+  for (const frame of model.frames) frame.ungroupedQuestions.forEach(add);
+  for (const form of model.forms) {
+    for (const section of form.sections) section.questions.forEach(add);
+  }
+  return controls;
+}
+
+export function draftControlCategory({
+  question,
+  control,
+}: DraftControlBinding) {
+  const evidence =
+    `${question.label} ${control.accessibleName} ${control.autocomplete ?? ""}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ");
+  if (control.controlType === "password") return "password" as const;
+  if (
+    /\b(ssn|social security|national identification|national identity|national id|taxpayer identification|taxpayer id)\b/.test(
+      evidence,
+    )
+  ) {
+    return "prohibited" as const;
+  }
+  if (
+    control.controlType === "file" ||
+    control.controlType === "rich-text" ||
+    control.controlType === "unknown" ||
+    control.controlType === "button-like" ||
+    control.controlType === "radio" ||
+    (control.truncated && control.options.length > 0) ||
+    ([
+      "select",
+      "radio-group",
+      "checkbox-group",
+      "combobox",
+      "listbox",
+    ].includes(control.controlType) &&
+      control.options.length === 0)
+  ) {
+    return "manual-only" as const;
+  }
+  if (
+    control.disabled ||
+    control.readOnly ||
+    question.disabled ||
+    question.readOnly
+  ) {
+    return "prohibited" as const;
+  }
+  return "supported" as const;
+}
+
+export function buildFillPlanRequest(
+  model: ApplicationPageModelV1,
+  drafts: ReadonlyMap<string, ProposedAnswerV1>,
+): CreateFillPlanRequestV1 {
+  return {
+    fillPlanVersion: 1,
+    pageInstanceId: model.pageInstanceId,
+    snapshotId: model.snapshotId,
+    proposedAnswers: [...drafts.values()],
+  };
+}
+
+export function planMatchesModel(
+  plan: FillPlanV1,
+  model: ApplicationPageModelV1,
+) {
+  return (
+    plan.pageInstanceId === model.pageInstanceId &&
+    plan.snapshotId === model.snapshotId &&
+    plan.workerRevision === model.revision
+  );
+}
+
+export function describeMissingRequiredReason(
+  reason: FillPlanV1["missingRequired"][number]["reason"],
+) {
+  if (reason === "PASSWORD_MANUAL_ENTRY_REQUIRED") {
+    return "Manual entry required in Chrome — not accepted by Ascent";
+  }
+  if (reason === "PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED") {
+    return "Protected field requires manual completion in Chrome";
+  }
+  if (reason === "EXISTING_ANSWER_UNKNOWN") {
+    return "Existing answer is unknown — verify manually in Chrome";
+  }
+  if (reason === "CONTROL_DISABLED") {
+    return "Required control is disabled — review in Chrome";
+  }
+  if (reason === "CONTROL_READ_ONLY") {
+    return "Required control is read-only — review in Chrome";
+  }
+  if (reason === "NO_EXECUTABLE_ANSWER") {
+    return "No executable Ascent answer is available";
+  }
+  return "No proposed answer";
 }
 
 export function shortenModelId(identifier: string) {

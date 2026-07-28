@@ -15,7 +15,9 @@ import {
   type ApplicationPageModelV1,
   type AtsClassification,
   type BrowserStatusResult,
+  type FillPlanV1,
   type PageInspectionSnapshot,
+  type ProposedAnswerV1,
 } from "@ascent/shared";
 import {
   ApplicationTargetRegistry,
@@ -23,6 +25,7 @@ import {
   type RawApplicationFrame,
   type RawApplicationFrameContent,
 } from "./application-model";
+import { createFillPlan } from "./fill-planner";
 import {
   APPLICATION_MODEL_STABILIZATION,
   waitForApplicationStability,
@@ -59,6 +62,15 @@ export interface BrowserAdapter {
     revision: number,
     sessionId: string,
   ): Promise<ApplicationPageModelV1>;
+  createFillPlan(
+    planId: string,
+    createdAt: string,
+    pageInstanceId: string,
+    snapshotId: string,
+    proposedAnswers: ProposedAnswerV1[],
+    revision: number,
+    sessionId: string,
+  ): Promise<FillPlanV1>;
   getStatus(revision: number): BrowserStatusResult;
 }
 
@@ -129,6 +141,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
   private navigationError:
     ReturnType<typeof controlledAutomationError> | undefined;
   private readonly targetRegistry = new ApplicationTargetRegistry();
+  private currentApplicationModel: ApplicationPageModelV1 | undefined;
   private pageInstanceId: string | undefined;
   private documentToken: string | undefined;
   private authorizedPageInstanceId: string | undefined;
@@ -364,6 +377,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
       this.authorizedProbableAts = undefined;
       this.authorizedAtsEvidence = undefined;
       this.targetRegistry.clear();
+      this.currentApplicationModel = undefined;
       this.lifecycleState = this.context ? "ready" : "failed";
       if (isControlledAutomationError(error)) {
         console.error(`[automation-worker] navigation failed ${error.code}`);
@@ -429,6 +443,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
     }
 
     this.targetRegistry.clear();
+    this.currentApplicationModel = undefined;
     const captureStartedAt = this.dependencies.monotonicNow();
     try {
       const stabilizationStatus = await withTimeout(
@@ -483,6 +498,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
         );
       }
       this.targetRegistry.replace(built.targets);
+      this.currentApplicationModel = built.model;
       return built.model;
     } catch (error) {
       if (isControlledAutomationError(error)) throw error;
@@ -497,6 +513,62 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
         "The application page model could not be captured.",
       );
     }
+  }
+
+  async createFillPlan(
+    planId: string,
+    createdAt: string,
+    pageInstanceId: string,
+    snapshotId: string,
+    proposedAnswers: ProposedAnswerV1[],
+    revision: number,
+    sessionId: string,
+  ) {
+    const page = this.page;
+    if (
+      !this.context ||
+      !page ||
+      page.isClosed() ||
+      this.lifecycleState !== "ready"
+    ) {
+      throw controlledError(
+        "NO_LOADED_PAGE",
+        "Load an application page before generating a fill plan.",
+      );
+    }
+    if (
+      this.mainDocumentNavigationPending ||
+      this.pageInstanceId !== pageInstanceId
+    ) {
+      throw controlledError(
+        "STALE_PAGE_INSTANCE",
+        "The application page changed. Capture a new model and try again.",
+      );
+    }
+    const model = this.currentApplicationModel;
+    if (!model || model.snapshotId !== snapshotId) {
+      throw controlledError(
+        "STALE_SNAPSHOT",
+        "The application model snapshot is stale. Refresh and try again.",
+      );
+    }
+    if (model.revision !== revision) {
+      throw controlledError(
+        "FILL_PLAN_INVALID",
+        "The fill plan request does not match the current worker revision.",
+      );
+    }
+    return createFillPlan({
+      planId,
+      createdAt,
+      sessionId,
+      pageInstanceId,
+      snapshotId,
+      workerRevision: revision,
+      model,
+      targetRegistry: this.targetRegistry,
+      proposedAnswers,
+    });
   }
 
   private async validateNavigationRoute(route: Route, request: Request) {
@@ -515,6 +587,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
       this.authorizedProbableAts = undefined;
       this.authorizedAtsEvidence = undefined;
       this.targetRegistry.clear();
+      this.currentApplicationModel = undefined;
     }
     const validation = validateInspectionUrl(
       request.url(),
@@ -574,6 +647,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
     this.authorizedProbableAts = undefined;
     this.authorizedAtsEvidence = undefined;
     this.targetRegistry.clear();
+    this.currentApplicationModel = undefined;
   }
 
   private async synchronizeMainDocument() {
@@ -607,6 +681,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
     this.authorizedProbableAts = undefined;
     this.authorizedAtsEvidence = undefined;
     this.targetRegistry.clear();
+    this.currentApplicationModel = undefined;
   }
 
   private pageChanged(page: Page, generation: number, pageInstanceId: string) {
@@ -1396,7 +1471,7 @@ export class PlaywrightChromeAdapter implements BrowserAdapter {
           ["one-time-code", "cc-number", "cc-csc"].some((token) =>
             autocomplete.includes(token),
           ) ||
-          /\b(ssn|social security|taxpayer|credit card|card number|security code|cvv|one time code)\b/.test(
+          /\b(credit card|card number|security code|cvv|one time code)\b/.test(
             name,
           )
         );

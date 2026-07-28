@@ -2,7 +2,7 @@
 
 Ascent is a desktop-first macOS job application assistant. The active product scope is the **Job Auto-Applier MVP**. Dashboard and job-tracking functionality are deferred to the later MLP portion.
 
-M0-004 adds a versioned, bounded, read-only generic page/form inspection model to the installed-Google-Chrome automation boundary established by M0-003. It provides ATS-neutral structure for later application-engine work without interacting with the page or retaining browser targets.
+M0-005 adds local current-page answer drafts and an explicit, versioned dry-run fill plan on top of the read-only generic page model. It validates future-fill compatibility without interacting with or mutating Chrome.
 
 ## Prerequisites
 
@@ -46,10 +46,10 @@ npm run test
 npm audit --omit=dev
 ```
 
-Focused M0-004 model tests:
+Focused M0-005 fill-plan tests:
 
 ```bash
-npm run test -- packages/shared/tests/application-page-model.test.ts packages/shared/tests/automation-protocol.test.ts packages/automation-worker/tests/application-model.test.ts packages/automation-worker/tests/browser.test.ts packages/automation-worker/tests/runtime.test.ts
+npm run test -- packages/shared/tests/fill-plan.test.ts packages/shared/tests/automation-protocol.test.ts packages/automation-worker/tests/fill-planner.test.ts packages/automation-worker/tests/runtime.test.ts apps/desktop/tests/ipc.test.ts apps/desktop/tests/shell.test.ts
 ```
 
 Physical-Mac smoke testing:
@@ -60,7 +60,7 @@ npm ci
 npm run dev
 ```
 
-In the application, start the worker, initialize the session, explicitly launch Chrome, inspect `https://example.com`, capture its application model, request browser status, close Chrome, close the session, and stop the worker. Chrome never launches automatically. Confirm the revision advances once for launch, URL inspection, browser close, and session close, while application-model and status requests leave it unchanged. Physical macOS Chrome smoke verification for M0-004 remains pending.
+For M0-005, use the accepted HP Workday Create Account page. Start the worker and session, launch Chrome, inspect the URL, and wait for or refresh to the stable four-question model. Enter a synthetic email proposal in Ascent, do not enter either password, optionally propose the terms checkbox as true, and explicitly select **Generate Fill Plan**. Confirm the revision is unchanged; email is ready; both required passwords appear only in Missing Required as manual Chrome entry; the Prohibited plan-entry group is empty; the overall status is `needs-review`; terms is ready only when proposed; Create Account and the honeypot are absent; and Chrome fields remain unchanged. Edit the email and confirm the plan disappears, regenerate and confirm a new plan ID, refresh the model and confirm drafts and plan clear, then close Chrome, the session, and the worker. Physical macOS Chrome smoke verification for this corrected M0-005 behavior remains pending.
 
 ## Repository structure
 
@@ -158,6 +158,22 @@ Questions and controls expose richer read-only structural metadata: document-rel
 
 The model never includes entered values, selected/checked state, file paths or contents, password, one-time-code, payment-card, SSN, taxpayer, credential, passcode, or similarly sensitive controls. It also excludes cookies, storage, sessions, raw HTML, arbitrary page text and attributes, query strings, fragments, and credentials in URLs. Help, validation, warning, and page-message content is represented by generic presence indicators so arbitrary page text and personal data do not cross the worker boundary; severity and structural association remain available. All model and registry data remains in worker memory only.
 
+## Current-page answer drafts and dry-run fill plans
+
+The renderer keeps explicitly entered draft answers only in local React memory. Drafts use a strict union: exact text, boolean, one opaque option ID, or a unique bounded list of opaque option IDs. Raw option values and labels are not execution targets. Drafts are bound to the active session, page instance, and snapshot and clear when a new inspection starts, the model refreshes, page identity or worker revision changes, Chrome closes, the session closes, or the worker stops. Editing any draft invalidates the displayed plan. Drafts and plans are never written to disk, cloud, URLs, analytics, or logs.
+
+`FillPlanV1` has the independent strict `fillPlanVersion: 1`. A plan carries an opaque ID and entry IDs, timestamp, safe session association, page-instance ID, snapshot ID, worker revision, overall status, ordered entries, disposition counts, missing-required summaries, bounded warnings, and truncation metadata. Review text is bounded to 500 characters; option review uses bounded visible labels, never raw option values. Plan generation is user-triggered only through **Generate Fill Plan** and the UI states **Dry run only — no changes have been made to Chrome.**
+
+Future-execution readiness is limited to compatible text, email, phone, URL, number, date, month, time, textarea, standalone checkbox, known single/multiple choices, and comboboxes with complete structural options. Structural length, numeric range, and machine-readable date/month/time constraints are checked. Unknown targets, stale page or snapshot identities, mismatched question/control/option associations, incompatible answer kinds, duplicate choices, and hard limits fail with controlled errors.
+
+Passwords and SSN or explicit national-identification fields are protected: Ascent never accepts or displays their answer values. A protected field without a proposal creates no plan entry. When required and unresolved, it appears only in Missing Required as manual Chrome completion and makes the plan `needs-review`; an optional unanswered protected field does not affect readiness. An adversarially supplied protected proposal produces a value-free prohibited entry and a `blocked` plan. File uploads, rich-text editors, unknown controls, structurally ambiguous controls, and optionless or truncated choice controls are manual-only. Disabled and read-only controls are prohibited only when proposed, never expose proposed review values, and cannot be future-executable; required disabled or read-only questions without proposals remain reported as unavailable for automated completion without blocking the plan. Hidden or suppressed non-human controls remain excluded by model capture, and observed actions are never answer-plan entries.
+
+Required answer-bearing controls without a valid executable proposal are reported separately. Passwords use `PASSWORD_MANUAL_ENTRY_REQUIRED`, and other protected-identification fields use `PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED`. `hasExistingAnswer: true` may satisfy the report, `false` does not, and `unknown` remains review-required without implying that the field is empty. Existing values are never read or inferred. Optional unanswered controls do not prevent readiness, and required actions are not questions.
+
+The `page:create-fill-plan` worker command requires an active session, ready loaded page, and current metadata-only registry. It uses `expectedRevision: null`, does not navigate, inspect values, invoke Playwright interaction methods, mutate page or browser storage, focus or blur controls, or increment the worker revision. Exact command-ID replay returns the original plan; a new command ID produces a new plan ID; conflicting reuse is rejected. Plans are invalid after navigation/reload, model replacement, browser/session/worker closure, or any draft edit. No execute-plan command exists; fill execution remains deferred to a separately approved milestone.
+
+Hard limits are 250 proposals, 5,000 text characters per answer, 100 selected options per answer, 500 total selected options, 250 plan entries, 250 missing-required entries, 50 warnings, 10 reason codes per entry, and 500 displayed review characters. Inputs over hard limits are rejected rather than silently dropped.
+
 ## Protocol and revision behavior
 
 Protocol version remains `1`. The explicit browser commands are:
@@ -166,16 +182,17 @@ Protocol version remains `1`. The explicit browser commands are:
 - `browser:get-status`
 - `page:inspect-url`
 - `page:get-application-model`
+- `page:create-fill-plan`
 - `browser:close`
 
-Launch, URL inspection, and a browser close that changes state require the exact current revision and increment it once on success. URL inspection is read-only with respect to application fields but is revision-mutating because it changes the active browser page. Application-model capture and browser/session status commands do not increment revision. Exact duplicate command IDs return the cached response without re-execution; conflicting command-ID reuse and stale revisions return structured errors. The in-memory command cache remains FIFO and bounded to 100 entries for the current worker process.
+Launch, URL inspection, and a browser close that changes state require the exact current revision and increment it once on success. URL inspection is read-only with respect to application fields but is revision-mutating because it changes the active browser page. Application-model capture, fill-plan generation, and browser/session status commands do not increment revision. Exact duplicate command IDs return the cached response without re-execution; conflicting command-ID reuse and stale revisions return structured errors. The in-memory command cache remains FIFO and bounded to 100 entries for the current worker process.
 
 Unexpected Chrome closure changes browser lifecycle to `failed` without incrementing worker revision because it is an external event, not an accepted protocol command. The next correlated status response reports the same revision and failed lifecycle. A later explicit close from `failed` normalizes the browser to `closed` and increments once; an explicit relaunch may also recover.
 
 ## Current limitations
 
-All automation/session state, command-ID cache entries, inspection snapshots, application page models, target metadata, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. Physical-Mac Electron and visible Chrome smoke verification for M0-004 remains pending.
+All automation/session state, command-ID cache entries, inspection snapshots, application page models, target metadata, answer drafts, fill plans, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. Physical-Mac Electron and visible Chrome smoke verification for M0-005 remains pending.
 
-M0-004 intentionally does **not** implement interaction, form filling or editing, application traversal, back/next workflows, uploads, authentication management, application records, local review, approval, submission, dashboard functionality, ATS adapters or ATS-specific execution, AI APIs, cloud services, or application-content persistence.
+M0-005 intentionally does **not** implement browser form filling or editing, clicks or selection, application traversal, back/next execution, uploads, password or SSN handling, authentication management, profiles, answer matching, AI inference or generated writing, application records, approval, submission, dashboard functionality, ATS adapters or ATS-specific execution, cloud services, or application-content persistence.
 
 See [the approved architecture](docs/architecture.md) for the long-term system direction.

@@ -33,6 +33,8 @@ export interface ApplicationTargetMetadata {
   frameId: string;
   sessionId: string;
   navigationGeneration: number;
+  questionId?: string;
+  controlId?: string;
 }
 
 export class ApplicationTargetRegistry {
@@ -49,6 +51,15 @@ export class ApplicationTargetRegistry {
 
   list(): ApplicationTargetMetadata[] {
     return [...this.targets.values()].map((entry) => ({ ...entry }));
+  }
+
+  get(targetId: string): ApplicationTargetMetadata | undefined {
+    const entry = this.targets.get(targetId);
+    return entry ? { ...entry } : undefined;
+  }
+
+  get size() {
+    return this.targets.size;
   }
 }
 
@@ -387,6 +398,10 @@ export function buildApplicationPageModel(
     targetId: string,
     targetType: ApplicationTargetType,
     frameId: string,
+    association: Pick<
+      ApplicationTargetMetadata,
+      "questionId" | "controlId"
+    > = {},
   ) => {
     targets.push({
       targetId,
@@ -396,6 +411,7 @@ export function buildApplicationPageModel(
       frameId,
       sessionId: input.sessionId,
       navigationGeneration: input.navigationGeneration,
+      ...association,
     });
   };
 
@@ -465,7 +481,7 @@ export function buildApplicationPageModel(
     rawMessages: RawApplicationQuestion["validationMessages"] = [],
   ): ApplicationQuestionV1 => {
     const questionId = nextId();
-    register(questionId, "question", frameId);
+    register(questionId, "question", frameId, { questionId });
     const availableControls = Math.max(
       0,
       APPLICATION_PAGE_MODEL_LIMITS.controls - controlCount,
@@ -484,7 +500,7 @@ export function buildApplicationPageModel(
 
     const controls = includedRawControls.map((rawControl, controlOrder) => {
       const controlId = nextId();
-      register(controlId, "control", frameId);
+      register(controlId, "control", frameId, { questionId, controlId });
       const supportsOptions = OPTION_CONTROL_TYPES.includes(
         rawControl.controlType,
       );
@@ -505,7 +521,7 @@ export function buildApplicationPageModel(
       optionCount += includedOptions.length;
       const options = includedOptions.map((rawOption, optionOrder) => {
         const optionId = nextId();
-        register(optionId, "option", frameId);
+        register(optionId, "option", frameId, { questionId, controlId });
         return {
           id: optionId,
           label: boundedText(

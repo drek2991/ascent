@@ -58,6 +58,42 @@ class FakeBrowser implements BrowserAdapter {
       revision,
     }),
   );
+  createFillPlan = vi.fn(
+    async (
+      planId: string,
+      createdAt: string,
+      pageInstanceId: string,
+      snapshotId: string,
+      proposedAnswers: import("@ascent/shared").ProposedAnswerV1[],
+      revision: number,
+      sessionId: string,
+    ): Promise<import("@ascent/shared").FillPlanV1> => ({
+      fillPlanVersion: 1,
+      planId,
+      createdAt,
+      sessionId,
+      pageInstanceId,
+      snapshotId,
+      workerRevision: revision,
+      status: proposedAnswers.length === 0 ? "ready" : "needs-review",
+      entries: [],
+      missingRequired: [],
+      counts: {
+        ready: 0,
+        "needs-review": 0,
+        "manual-only": 0,
+        prohibited: 0,
+        invalid: 0,
+      },
+      warnings: [],
+      truncation: {
+        truncated: false,
+        omittedPlanEntries: 0,
+        omittedMissingRequired: 0,
+        omittedWarnings: 0,
+      },
+    }),
+  );
   getApplicationModel = vi.fn(
     async (
       snapshotId: string,
@@ -365,6 +401,100 @@ describe("automation worker runtime", () => {
       status: "error",
       error: { code: "COMMAND_ID_CONFLICT" },
     });
+  });
+
+  it("creates idempotent read-only plans without changing revision", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-plan", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+    const protectedValue = "candidate-secret-never-cache-raw";
+    const create = command("plan-1", "page:create-fill-plan", null, {
+      fillPlanVersion: 1,
+      pageInstanceId: "page-instance-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [
+        {
+          questionId: "question-password",
+          controlId: "control-password",
+          answer: { type: "text", value: protectedValue },
+        },
+      ],
+    });
+
+    const first = await runtime.handle(create);
+    const replay = await runtime.handle(create);
+    const second = await runtime.handle(
+      command("plan-2", "page:create-fill-plan", null, {
+        fillPlanVersion: 1,
+        pageInstanceId: "page-instance-1",
+        snapshotId: "snapshot-1",
+        proposedAnswers: [],
+      }),
+    );
+
+    expect(first).toEqual(replay);
+    expect(first).toMatchObject({ status: "success", revision: 2 });
+    expect(second).toMatchObject({ status: "success", revision: 2 });
+    if (first.status === "success" && second.status === "success") {
+      expect(
+        (first.result as import("@ascent/shared").FillPlanV1).planId,
+      ).not.toBe((second.result as import("@ascent/shared").FillPlanV1).planId);
+    }
+    expect(browser.createFillPlan).toHaveBeenCalledTimes(2);
+    const cache = (
+      runtime as unknown as {
+        commandCache: Map<string, { fingerprint: string; response: unknown }>;
+      }
+    ).commandCache;
+    const cached = cache.get("plan-1")!;
+    expect(cached.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify({ fingerprint: cached.fingerprint })).not.toContain(
+      protectedValue,
+    );
+    expect(runtime.getRevision()).toBe(2);
+    await expect(
+      runtime.handle(
+        command("plan-1", "page:create-fill-plan", null, {
+          fillPlanVersion: 1,
+          pageInstanceId: "different",
+          snapshotId: "snapshot-1",
+          proposedAnswers: [],
+        }),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "COMMAND_ID_CONFLICT" },
+    });
+  });
+
+  it("keeps revision unchanged after failed planning", async () => {
+    const browser = new FakeBrowser();
+    browser.createFillPlan.mockRejectedValueOnce(new Error("planner failed"));
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-plan-fail", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+    await expect(
+      runtime.handle(
+        command("plan-fail", "page:create-fill-plan", null, {
+          fillPlanVersion: 1,
+          pageInstanceId: "page-instance-1",
+          snapshotId: "snapshot-1",
+          proposedAnswers: [],
+        }),
+      ),
+    ).resolves.toMatchObject({ status: "error", revision: 2 });
+    expect(runtime.getRevision()).toBe(2);
   });
 
   it("requires an active ready application page for model capture", async () => {

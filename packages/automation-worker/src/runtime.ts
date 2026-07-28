@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
   AUTOMATION_COMMAND_CACHE_LIMIT,
   AUTOMATION_PROTOCOL_VERSION,
@@ -22,18 +22,23 @@ export interface AutomationWorkerRuntimeOptions {
   browser?: BrowserAdapter;
 }
 
-function commandFingerprint(command: AutomationCommand) {
-  return JSON.stringify({
-    protocolVersion: command.protocolVersion,
-    commandType: command.commandType,
-    expectedRevision: command.expectedRevision,
-    issuedAt: command.issuedAt,
-    payload: command.payload,
-  });
+function commandFingerprint(command: AutomationCommand, key: Buffer) {
+  const hash = createHmac("sha256", key);
+  hash.update(String(command.protocolVersion));
+  hash.update("\0");
+  hash.update(command.commandType);
+  hash.update("\0");
+  hash.update(String(command.expectedRevision));
+  hash.update("\0");
+  hash.update(command.issuedAt);
+  hash.update("\0");
+  hash.update(JSON.stringify(command.payload));
+  return hash.digest("hex");
 }
 
 export class AutomationWorkerRuntime {
   private readonly commandCache = new Map<string, CachedCommand>();
+  private readonly fingerprintKey = randomBytes(32);
   private readonly commandCacheLimit: number;
   private readonly browser: BrowserAdapter;
   private revision = 0;
@@ -73,7 +78,7 @@ export class AutomationWorkerRuntime {
     }
 
     const { command } = validation;
-    const fingerprint = commandFingerprint(command);
+    const fingerprint = commandFingerprint(command, this.fingerprintKey);
     const cached = this.commandCache.get(command.commandId);
     if (cached) {
       return cached.fingerprint === fingerprint
@@ -169,6 +174,37 @@ export class AutomationWorkerRuntime {
         this.activeSessionId,
       );
       return this.successResponse(command.commandId, model);
+    }
+    if (command.commandType === "page:create-fill-plan") {
+      if (!this.activeSessionId) {
+        return this.errorResponse(
+          command.commandId,
+          "NO_ACTIVE_SESSION",
+          "Initialize an automation session first.",
+        );
+      }
+      const status = this.browser.getStatus(this.revision);
+      if (
+        status.lifecycleState !== "ready" ||
+        !status.contextActive ||
+        !status.pageAvailable
+      ) {
+        return this.errorResponse(
+          command.commandId,
+          "NO_LOADED_PAGE",
+          "Load an application page before generating a fill plan.",
+        );
+      }
+      const plan = await this.browser.createFillPlan(
+        randomUUID(),
+        new Date().toISOString(),
+        command.payload.pageInstanceId,
+        command.payload.snapshotId,
+        command.payload.proposedAnswers,
+        this.revision,
+        this.activeSessionId,
+      );
+      return this.successResponse(command.commandId, plan);
     }
 
     if (command.expectedRevision !== this.revision) {

@@ -46,6 +46,7 @@ describe("desktop application model IPC", () => {
       getBrowserStatus: vi.fn(),
       inspectUrl: vi.fn(),
       getApplicationPageModel,
+      createFillPlan: vi.fn(),
       closeBrowser: vi.fn(),
     };
 
@@ -86,5 +87,29 @@ describe("desktop application model IPC", () => {
     );
     expect(Object.keys(api)).not.toContain("invoke");
     expect(Object.keys(api)).not.toContain("sendWorkerCommand");
+  });
+
+  it("exposes one strict semantic fill-plan method without a generic bridge", async () => {
+    expect(electron.exposeInMainWorld).toHaveBeenCalledOnce();
+    const [, api] = electron.exposeInMainWorld.mock.calls[0] as [
+      string,
+      AscentApi,
+    ];
+    const request = {
+      fillPlanVersion: 1 as const,
+      pageInstanceId: "page-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [],
+    };
+    electron.invoke.mockResolvedValue({ ok: true, value: {} });
+
+    await api.createCurrentPageFillPlan(request);
+
+    expect(electron.invoke).toHaveBeenCalledWith(
+      IPC_CHANNELS.createCurrentPageFillPlan,
+      request,
+    );
+    expect(Object.keys(api)).not.toContain("resolveTarget");
+    expect(Object.keys(api)).not.toContain("fillPage");
   });
 });

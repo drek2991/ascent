@@ -10,6 +10,8 @@ import {
   type BrowserCloseResult,
   type BrowserLaunchResult,
   type BrowserStatusResult,
+  type CreateFillPlanRequestV1,
+  type FillPlanV1,
   type HealthCheckResponse,
   type PageInspectionSnapshot,
   type SessionCloseResult,
@@ -69,6 +71,11 @@ const ascentApi: AscentApi = Object.freeze({
     ipcRenderer.invoke(IPC_CHANNELS.getCurrentApplicationPageModel) as Promise<
       AutomationOperationResult<ApplicationPageModelV1>
     >,
+  createCurrentPageFillPlan: (request: CreateFillPlanRequestV1) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.createCurrentPageFillPlan,
+      request,
+    ) as Promise<AutomationOperationResult<FillPlanV1>>,
   closeBrowser: () =>
     ipcRenderer.invoke(IPC_CHANNELS.closeBrowser) as Promise<
       AutomationOperationResult<BrowserCloseResult>

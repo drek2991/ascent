@@ -218,6 +218,55 @@ describe("automation worker controller", () => {
     expect(JSON.stringify(result)).not.toContain("candidate@example.test");
   });
 
+  it("sends the strict read-only fill-plan command and sanitizes its errors", async () => {
+    const child = new FakeChild();
+    const controller = new AutomationWorkerController({
+      workerPath: "/worker.cjs",
+      forkWorker: () => child,
+      createId: () => "fill-plan-error",
+      now: () => "2026-07-28T12:00:00.000Z",
+    });
+    const started = controller.start();
+    ready(child);
+    await started;
+    const request = {
+      fillPlanVersion: 1 as const,
+      pageInstanceId: "page-instance-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [],
+    };
+
+    const pending = controller.createFillPlan(request);
+    expect(child.sent.at(-1)).toEqual({
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "fill-plan-error",
+      commandType: "page:create-fill-plan",
+      expectedRevision: null,
+      issuedAt: "2026-07-28T12:00:00.000Z",
+      payload: request,
+    });
+    child.emit("message", {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "fill-plan-error",
+      status: "error",
+      revision: 0,
+      error: {
+        code: "PROTECTED_FIELD",
+        message: "123-45-6789 should never reach the renderer",
+      },
+    });
+
+    const result = await pending;
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "PROTECTED_FIELD",
+        message: "Ascent does not accept answers for protected fields.",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("123-45-6789");
+  });
+
   it("sends a fresh bounded read-only application model command", async () => {
     vi.useFakeTimers();
     const child = new FakeChild();

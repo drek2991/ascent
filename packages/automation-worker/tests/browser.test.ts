@@ -401,6 +401,96 @@ describe("Playwright Chrome adapter", () => {
     expect(adapter.getStatus(2).lifecycleState).toBe("ready");
   });
 
+  it("creates protected-field plans from snapshot metadata without page evaluation", async () => {
+    const { adapter, context } = createAdapter();
+    await adapter.launch({
+      profilePath: "/trusted/ascent-profile",
+      chromeExecutablePath: "/chrome",
+    });
+    await adapter.inspect("https://example.com/apply", 2);
+    context.page.applicationContent = {
+      title: "Create Account",
+      forms: [
+        {
+          accessibleName: "Create Account",
+          sections: [
+            {
+              title: "Account",
+              description: null,
+              questions: [
+                {
+                  label: "Email Address",
+                  description: null,
+                  required: true,
+                  controls: [
+                    {
+                      controlType: "email",
+                      accessibleName: "Email Address",
+                      required: true,
+                      disabled: false,
+                      readOnly: false,
+                      autocomplete: "email",
+                      options: [],
+                    },
+                  ],
+                },
+                {
+                  label: "Password",
+                  description: null,
+                  required: true,
+                  controls: [
+                    {
+                      controlType: "password",
+                      accessibleName: "Password",
+                      required: true,
+                      disabled: false,
+                      readOnly: false,
+                      autocomplete: "new-password",
+                      options: [],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      actions: [],
+      messages: [],
+    };
+    const model = await adapter.getApplicationModel(
+      "snapshot-plan",
+      2,
+      "session-1",
+    );
+    const questions = model.forms[0]!.sections[0]!.questions;
+    const evaluationCount = context.page.evaluate.mock.calls.length;
+
+    const plan = await adapter.createFillPlan(
+      "plan-1",
+      "2026-07-21T12:01:00.000Z",
+      model.pageInstanceId,
+      model.snapshotId,
+      [
+        {
+          questionId: questions[0]!.questionId,
+          controlId: questions[0]!.controls[0]!.controlId,
+          answer: { type: "text", value: "person@example.test" },
+        },
+      ],
+      2,
+      "session-1",
+    );
+
+    expect(plan.status).toBe("needs-review");
+    expect(plan.entries).toMatchObject([{ disposition: "ready" }]);
+    expect(plan.counts.prohibited).toBe(0);
+    expect(plan.missingRequired).toMatchObject([
+      { reason: "PASSWORD_MANUAL_ENTRY_REQUIRED" },
+    ]);
+    expect(context.page.evaluate).toHaveBeenCalledTimes(evaluationCount);
+  });
+
   it.each([
     [
       "stable",
