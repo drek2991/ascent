@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import {
   IPC_CHANNELS,
   type ApplicationMetadataResponse,
+  type ApplicationPageModelV1,
   type AscentApi,
   type AutomationOperationResult,
   type AutomationSessionStatus,
@@ -59,6 +60,14 @@ const ascentApi: AscentApi = Object.freeze({
   inspectApplicationUrl: (url: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.inspectApplicationUrl, url) as Promise<
       AutomationOperationResult<PageInspectionSnapshot>
+    >,
+  getCurrentApplicationPageModel: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.getCurrentApplicationPageModel) as Promise<
+      AutomationOperationResult<ApplicationPageModelV1>
+    >,
+  refreshCurrentApplicationPageModel: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.getCurrentApplicationPageModel) as Promise<
+      AutomationOperationResult<ApplicationPageModelV1>
     >,
   closeBrowser: () =>
     ipcRenderer.invoke(IPC_CHANNELS.closeBrowser) as Promise<

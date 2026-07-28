@@ -4,6 +4,8 @@ import {
   AUTOMATION_PROTOCOL_VERSION,
   isAutomationResponseForCommand,
   validateAutomationCommand,
+  type ApplicationPageModelV1,
+  type AutomationErrorCode,
 } from "../src";
 
 const baseCommand = {
@@ -11,6 +13,61 @@ const baseCommand = {
   commandId: "command-1",
   issuedAt: "2026-07-21T12:00:00.000Z",
 };
+
+function createApplicationPageModel(): ApplicationPageModelV1 {
+  return {
+    applicationPageModelVersion: 1,
+    snapshotId: "snapshot-1",
+    pageInstanceId: "page-instance-1",
+    requestedUrl: "https://jobs.example.com/apply",
+    finalUrl: "https://jobs.example.com/apply",
+    url: "https://jobs.example.com/apply",
+    title: "Application",
+    capturedAt: "2026-07-27T12:00:00.000Z",
+    revision: 3,
+    stabilizationStatus: "stable",
+    probableAts: "unknown",
+    atsEvidence: [],
+    mainPageSummary: {
+      visibleFormCount: 0,
+      visibleQuestionCount: 0,
+      visibleControlCount: 0,
+      visibleActionCount: 0,
+    },
+    forms: [],
+    actions: [],
+    messages: [],
+    frames: [
+      {
+        frameId: "frame-main",
+        parentFrameId: null,
+        title: "Application",
+        url: "https://jobs.example.com/apply",
+        mainFrame: true,
+        sameOrigin: true,
+        accessible: true,
+        inspected: true,
+        warning: null,
+        ungroupedQuestions: [],
+        truncated: false,
+      },
+    ],
+    truncation: {
+      truncated: false,
+      reasons: [],
+      omitted: {
+        forms: 0,
+        sections: 0,
+        questions: 0,
+        controls: 0,
+        options: 0,
+        actions: 0,
+        messages: 0,
+        frames: 0,
+      },
+    },
+  };
+}
 
 describe("automation protocol validation", () => {
   it("keeps version 1 and defines the explicit command allowlist", () => {
@@ -23,6 +80,7 @@ describe("automation protocol validation", () => {
       "browser:launch",
       "browser:get-status",
       "page:inspect-url",
+      "page:get-application-model",
       "browser:close",
     ]);
   });
@@ -31,6 +89,7 @@ describe("automation protocol validation", () => {
     ["worker:ping", null, {}],
     ["session:get-status", null, {}],
     ["browser:get-status", null, {}],
+    ["page:get-application-model", null, {}],
     ["session:initialize", 0, { sessionId: "session-1" }],
     [
       "browser:launch",
@@ -59,6 +118,24 @@ describe("automation protocol validation", () => {
     {
       input: { ...baseCommand, commandType: "page:evaluate" },
       code: "UNKNOWN_COMMAND_TYPE",
+    },
+    {
+      input: {
+        ...baseCommand,
+        commandType: "page:get-application-model",
+        expectedRevision: 0,
+        payload: {},
+      },
+      code: "INVALID_COMMAND_PAYLOAD",
+    },
+    {
+      input: {
+        ...baseCommand,
+        commandType: "page:get-application-model",
+        expectedRevision: null,
+        payload: { refresh: true },
+      },
+      code: "INVALID_COMMAND_PAYLOAD",
     },
     {
       input: {
@@ -114,6 +191,117 @@ describe("automation protocol validation", () => {
         "page:inspect-url",
       ),
     ).toBe(true);
+  });
+
+  it("includes all application model error codes", () => {
+    const codes = [
+      "NO_LOADED_PAGE",
+      "PAGE_INSPECTION_TIMEOUT",
+      "PAGE_MODEL_INVALID",
+      "PAGE_CHANGED_DURING_INSPECTION",
+      "FRAME_INSPECTION_FAILED",
+      "MODEL_LIMIT_EXCEEDED",
+      "UNSUPPORTED_MODEL_VERSION",
+    ] as const satisfies readonly AutomationErrorCode[];
+
+    for (const code of codes) {
+      expect(
+        isAutomationResponseForCommand(
+          {
+            protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+            commandId: `command-${code}`,
+            status: "error",
+            revision: 3,
+            error: { code, message: "The page model operation failed." },
+          },
+          "page:get-application-model",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("rejects empty and overlong worker error messages", () => {
+    const response = {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "command-error-message",
+      status: "error",
+      revision: 3,
+      error: { code: "PAGE_MODEL_INVALID", message: "" },
+    };
+
+    expect(
+      isAutomationResponseForCommand(response, "page:get-application-model"),
+    ).toBe(false);
+    response.error.message = "x".repeat(301);
+    expect(
+      isAutomationResponseForCommand(response, "page:get-application-model"),
+    ).toBe(false);
+  });
+
+  it("validates application model responses only for their command", () => {
+    const response = {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "command-model",
+      status: "success",
+      revision: 3,
+      result: createApplicationPageModel(),
+    };
+
+    expect(
+      isAutomationResponseForCommand(response, "page:get-application-model"),
+    ).toBe(true);
+    expect(isAutomationResponseForCommand(response, "browser:get-status")).toBe(
+      false,
+    );
+
+    const malformed = structuredClone(response);
+    malformed.result.frames = [];
+    expect(
+      isAutomationResponseForCommand(malformed, "page:get-application-model"),
+    ).toBe(false);
+
+    const mismatchedRevision = structuredClone(response);
+    mismatchedRevision.result.revision = response.revision + 1;
+    expect(
+      isAutomationResponseForCommand(
+        mismatchedRevision,
+        "page:get-application-model",
+      ),
+    ).toBe(false);
+  });
+
+  it("uses command-specific validators for structurally adjacent results", () => {
+    const browserLaunch = {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "command-launch",
+      status: "success",
+      revision: 2,
+      result: {
+        lifecycleState: "ready",
+        contextActive: true,
+        pageAvailable: true,
+      },
+    };
+    expect(
+      isAutomationResponseForCommand(browserLaunch, "browser:launch"),
+    ).toBe(true);
+    expect(
+      isAutomationResponseForCommand(browserLaunch, "browser:get-status"),
+    ).toBe(false);
+
+    const initialize = {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "command-session",
+      status: "success",
+      revision: 1,
+      result: { sessionId: "session-1", lifecycleState: "ready" },
+    };
+    expect(
+      isAutomationResponseForCommand(initialize, "session:initialize"),
+    ).toBe(true);
+    expect(isAutomationResponseForCommand(initialize, "session:close")).toBe(
+      false,
+    );
   });
 
   it("rejects malformed correlated browser and inspection responses", () => {

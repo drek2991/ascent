@@ -1,6 +1,9 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import { AUTOMATION_PROTOCOL_VERSION } from "@ascent/shared";
+import {
+  AUTOMATION_PROTOCOL_VERSION,
+  type ApplicationPageModelV1,
+} from "@ascent/shared";
 import {
   AutomationWorkerController,
   type AutomationWorkerChild,
@@ -36,6 +39,61 @@ function ready(child: FakeChild) {
     revision: 0,
     lifecycleState: "ready",
   });
+}
+
+function createApplicationPageModel(): ApplicationPageModelV1 {
+  return {
+    applicationPageModelVersion: 1,
+    snapshotId: "snapshot-1",
+    pageInstanceId: "page-instance-1",
+    requestedUrl: "https://jobs.example.com/apply",
+    finalUrl: "https://jobs.example.com/apply",
+    url: "https://jobs.example.com/apply",
+    title: "Application",
+    capturedAt: "2026-07-27T12:00:00.000Z",
+    revision: 0,
+    stabilizationStatus: "stable",
+    probableAts: "unknown",
+    atsEvidence: [],
+    mainPageSummary: {
+      visibleFormCount: 0,
+      visibleQuestionCount: 0,
+      visibleControlCount: 0,
+      visibleActionCount: 0,
+    },
+    frames: [
+      {
+        frameId: "frame-main",
+        parentFrameId: null,
+        title: "Application",
+        url: "https://jobs.example.com/apply",
+        mainFrame: true,
+        sameOrigin: true,
+        accessible: true,
+        inspected: true,
+        warning: null,
+        ungroupedQuestions: [],
+        truncated: false,
+      },
+    ],
+    forms: [],
+    messages: [],
+    actions: [],
+    truncation: {
+      truncated: false,
+      reasons: [],
+      omitted: {
+        frames: 0,
+        forms: 0,
+        sections: 0,
+        questions: 0,
+        controls: 0,
+        options: 0,
+        actions: 0,
+        messages: 0,
+      },
+    },
+  };
 }
 
 describe("automation worker controller", () => {
@@ -76,6 +134,143 @@ describe("automation worker controller", () => {
       ok: false,
       error: { code: "NO_ACTIVE_SESSION" },
     });
+  });
+
+  it("accepts only a strictly valid application model response", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild();
+    const identifiers = ["model-valid", "model-invalid"];
+    const controller = new AutomationWorkerController({
+      workerPath: "/worker.cjs",
+      forkWorker: () => child,
+      createId: () => identifiers.shift()!,
+    });
+    const started = controller.start();
+    ready(child);
+    await started;
+
+    const validPending = controller.getApplicationPageModel();
+    child.emit("message", {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "model-valid",
+      status: "success",
+      revision: 0,
+      result: createApplicationPageModel(),
+    });
+    await expect(validPending).resolves.toEqual({
+      ok: true,
+      value: createApplicationPageModel(),
+    });
+
+    const invalidPending = controller.getApplicationPageModel();
+    child.emit("message", {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "model-invalid",
+      status: "success",
+      revision: 0,
+      result: { ...createApplicationPageModel(), mainPageSummary: undefined },
+    });
+    expect(
+      await Promise.race([
+        invalidPending.then(() => "settled"),
+        Promise.resolve("pending"),
+      ]),
+    ).toBe("pending");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(invalidPending).resolves.toMatchObject({
+      ok: false,
+      error: { code: "COMMAND_TIMEOUT" },
+    });
+    vi.useRealTimers();
+  });
+
+  it("replaces worker-provided error text with a controlled message", async () => {
+    const child = new FakeChild();
+    const controller = new AutomationWorkerController({
+      workerPath: "/worker.cjs",
+      forkWorker: () => child,
+      createId: () => "model-error",
+    });
+    const started = controller.start();
+    ready(child);
+    await started;
+
+    const pending = controller.getApplicationPageModel();
+    child.emit("message", {
+      protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+      commandId: "model-error",
+      status: "error",
+      revision: 0,
+      error: {
+        code: "PAGE_MODEL_INVALID",
+        message: "candidate@example.test secret worker text",
+      },
+    });
+
+    const result = await pending;
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "PAGE_MODEL_INVALID",
+        message: "The captured application page model was invalid.",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("candidate@example.test");
+  });
+
+  it("sends a fresh bounded read-only application model command", async () => {
+    vi.useFakeTimers();
+    const child = new FakeChild();
+    const identifiers = ["model-1", "model-2"];
+    const controller = new AutomationWorkerController({
+      workerPath: "/worker.cjs",
+      forkWorker: () => child,
+      createId: () => identifiers.shift()!,
+      now: () => "2026-07-27T12:00:00.000Z",
+      commandTimeoutMs: 25,
+    });
+    const started = controller.start();
+    ready(child);
+    await started;
+
+    const first = controller.getApplicationPageModel();
+    const second = controller.getApplicationPageModel();
+    expect(child.sent).toEqual([
+      {
+        protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+        commandId: "model-1",
+        commandType: "page:get-application-model",
+        expectedRevision: null,
+        issuedAt: "2026-07-27T12:00:00.000Z",
+        payload: {},
+      },
+      {
+        protocolVersion: AUTOMATION_PROTOCOL_VERSION,
+        commandId: "model-2",
+        commandType: "page:get-application-model",
+        expectedRevision: null,
+        issuedAt: "2026-07-27T12:00:00.000Z",
+        payload: {},
+      },
+    ]);
+
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(
+      await Promise.race([
+        first.then(() => "settled"),
+        Promise.resolve("pending"),
+      ]),
+    ).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(first).resolves.toMatchObject({
+      ok: false,
+      error: { code: "COMMAND_TIMEOUT" },
+    });
+    await expect(second).resolves.toMatchObject({
+      ok: false,
+      error: { code: "COMMAND_TIMEOUT" },
+    });
+    vi.useRealTimers();
   });
 
   it("deduplicates concurrent starts and repeated stops", async () => {

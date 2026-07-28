@@ -58,6 +58,9 @@ export function registerApplicationIpc(
           },
         }),
   );
+  ipcMain.handle(IPC_CHANNELS.getCurrentApplicationPageModel, () =>
+    automationWorker.getApplicationPageModel(),
+  );
   ipcMain.handle(IPC_CHANNELS.closeBrowser, () =>
     automationWorker.closeBrowser(),
   );

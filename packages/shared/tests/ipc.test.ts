@@ -3,6 +3,9 @@ import {
   IPC_CHANNELS,
   type AllowedIpcChannel,
   type ApplicationMetadataResponse,
+  type ApplicationPageModelV1,
+  type AscentApi,
+  type AutomationOperationResult,
   type HealthCheckResponse,
 } from "../src";
 
@@ -20,12 +23,16 @@ describe("shared IPC contracts", () => {
       launchBrowser: "automation:launch-browser",
       getBrowserStatus: "automation:get-browser-status",
       inspectApplicationUrl: "automation:inspect-url",
+      getCurrentApplicationPageModel: "automation:get-application-page-model",
       closeBrowser: "automation:close-browser",
     });
     expect(Object.values(IPC_CHANNELS)).not.toContain(
       "automation:send-worker-command",
     );
     expect(Object.values(IPC_CHANNELS)).not.toContain("automation:evaluate");
+    expect(Object.values(IPC_CHANNELS)).not.toContain(
+      "automation:refresh-application-page-model",
+    );
     expectTypeOf<AllowedIpcChannel>().toEqualTypeOf<
       | "app:get-metadata"
       | "app:health-check"
@@ -38,7 +45,26 @@ describe("shared IPC contracts", () => {
       | "automation:launch-browser"
       | "automation:get-browser-status"
       | "automation:inspect-url"
+      | "automation:get-application-page-model"
       | "automation:close-browser"
+    >();
+  });
+
+  it("exposes two semantic model methods through one explicit channel", () => {
+    expect(
+      Object.values(IPC_CHANNELS).filter(
+        (channel) => channel === "automation:get-application-page-model",
+      ),
+    ).toHaveLength(1);
+    expectTypeOf<
+      AscentApi["getCurrentApplicationPageModel"]
+    >().returns.toEqualTypeOf<
+      Promise<AutomationOperationResult<ApplicationPageModelV1>>
+    >();
+    expectTypeOf<
+      AscentApi["refreshCurrentApplicationPageModel"]
+    >().returns.toEqualTypeOf<
+      Promise<AutomationOperationResult<ApplicationPageModelV1>>
     >();
   });
 

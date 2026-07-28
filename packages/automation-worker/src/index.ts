@@ -8,6 +8,29 @@ export {
   type BrowserLaunchConfiguration,
 } from "./browser";
 export {
+  ApplicationTargetRegistry,
+  buildApplicationPageModel,
+  classifyApplicationAction,
+  type ApplicationTargetMetadata,
+  type ApplicationTargetType,
+  type BuildApplicationPageModelInput,
+  type RawApplicationAction,
+  type RawApplicationControl,
+  type RawApplicationForm,
+  type RawApplicationFrame,
+  type RawApplicationFrameContent,
+  type RawApplicationMessage,
+  type RawApplicationOption,
+  type RawApplicationQuestion,
+  type RawApplicationSection,
+  type RawApplicationStructuralConstraints,
+} from "./application-model";
+export {
+  APPLICATION_MODEL_STABILIZATION,
+  waitForApplicationStability,
+  type ApplicationReadinessSnapshot,
+} from "./application-stabilization";
+export {
   INSPECTION_LIMITS,
   classifyAts,
   createInspectionSnapshot,

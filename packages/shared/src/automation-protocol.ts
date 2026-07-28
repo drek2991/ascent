@@ -1,3 +1,8 @@
+import {
+  isApplicationPageModelV1,
+  type ApplicationPageModelV1,
+} from "./application-page-model";
+
 export const AUTOMATION_PROTOCOL_VERSION = 1 as const;
 export const AUTOMATION_COMMAND_TYPES = [
   "worker:ping",
@@ -7,9 +12,11 @@ export const AUTOMATION_COMMAND_TYPES = [
   "browser:launch",
   "browser:get-status",
   "page:inspect-url",
+  "page:get-application-model",
   "browser:close",
 ] as const;
 export const AUTOMATION_COMMAND_CACHE_LIMIT = 100;
+const AUTOMATION_ERROR_MESSAGE_LIMIT = 300;
 
 export type AutomationCommandType = (typeof AUTOMATION_COMMAND_TYPES)[number];
 export type AutomationWorkerLifecycleState =
@@ -44,6 +51,13 @@ export type AutomationErrorCode =
   | "NAVIGATION_FAILED"
   | "NAVIGATION_TIMEOUT"
   | "INSPECTION_FAILED"
+  | "NO_LOADED_PAGE"
+  | "PAGE_INSPECTION_TIMEOUT"
+  | "PAGE_MODEL_INVALID"
+  | "PAGE_CHANGED_DURING_INSPECTION"
+  | "FRAME_INSPECTION_FAILED"
+  | "MODEL_LIMIT_EXCEEDED"
+  | "UNSUPPORTED_MODEL_VERSION"
   | "POPUP_BLOCKED"
   | "DOWNLOAD_BLOCKED";
 
@@ -89,6 +103,10 @@ export type PageInspectUrlCommand = AutomationCommandBase<
   "page:inspect-url",
   { url: string }
 > & { expectedRevision: number };
+export type PageGetApplicationModelCommand = AutomationCommandBase<
+  "page:get-application-model",
+  Readonly<Record<string, never>>
+> & { expectedRevision: null };
 export type BrowserCloseCommand = AutomationCommandBase<
   "browser:close",
   Readonly<Record<string, never>>
@@ -102,6 +120,7 @@ export type AutomationCommand =
   | BrowserLaunchCommand
   | BrowserGetStatusCommand
   | PageInspectUrlCommand
+  | PageGetApplicationModelCommand
   | BrowserCloseCommand;
 
 export interface WorkerPingResult {
@@ -189,7 +208,8 @@ export type AutomationCommandResult =
   | BrowserStatusResult
   | BrowserLaunchResult
   | BrowserCloseResult
-  | PageInspectionSnapshot;
+  | PageInspectionSnapshot
+  | ApplicationPageModelV1;
 
 export interface AutomationSuccessResponse {
   protocolVersion: typeof AUTOMATION_PROTOCOL_VERSION;
@@ -277,6 +297,13 @@ const AUTOMATION_ERROR_CODES: readonly AutomationErrorCode[] = [
   "NAVIGATION_FAILED",
   "NAVIGATION_TIMEOUT",
   "INSPECTION_FAILED",
+  "NO_LOADED_PAGE",
+  "PAGE_INSPECTION_TIMEOUT",
+  "PAGE_MODEL_INVALID",
+  "PAGE_CHANGED_DURING_INSPECTION",
+  "FRAME_INSPECTION_FAILED",
+  "MODEL_LIMIT_EXCEEDED",
+  "UNSUPPORTED_MODEL_VERSION",
   "POPUP_BLOCKED",
   "DOWNLOAD_BLOCKED",
 ];
@@ -289,6 +316,12 @@ function isEmptyRecord(value: unknown) {
 }
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+function isBoundedNonEmptyString(
+  value: unknown,
+  maximumLength: number,
+): value is string {
+  return isNonEmptyString(value) && value.length <= maximumLength;
 }
 function isRevision(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
@@ -351,7 +384,8 @@ export function validateAutomationCommand(
   const readOnly =
     value.commandType === "worker:ping" ||
     value.commandType === "session:get-status" ||
-    value.commandType === "browser:get-status";
+    value.commandType === "browser:get-status" ||
+    value.commandType === "page:get-application-model";
   if (readOnly) {
     if (value.expectedRevision !== null || !isEmptyRecord(value.payload)) {
       return validationError(
@@ -479,31 +513,101 @@ function isInspectionSnapshot(value: UnknownRecord) {
   );
 }
 
-function isAutomationCommandResult(value: unknown) {
-  if (!isRecord(value)) return false;
-  if (value.available === true) {
-    return (
-      value.protocolVersion === AUTOMATION_PROTOCOL_VERSION &&
-      value.lifecycleState === "ready" &&
-      isRevision(value.revision)
-    );
-  }
-  if (typeof value.active === "boolean") {
-    return value.lifecycleState === "ready" && isRevision(value.revision);
-  }
-  if (isLifecycleState(value.lifecycleState)) {
-    if (typeof value.contextActive === "boolean") {
-      return typeof value.pageAvailable === "boolean";
-    }
-  }
+function isWorkerPingResult(value: unknown): value is WorkerPingResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    value.available === true &&
+    value.protocolVersion === AUTOMATION_PROTOCOL_VERSION &&
+    value.lifecycleState === "ready" &&
+    isRevision(value.revision)
+  );
+}
+
+function isAutomationSessionStatus(
+  value: unknown,
+): value is AutomationSessionStatus {
   if (
-    isNonEmptyString(value.sessionId) ||
-    isNonEmptyString(value.closedSessionId)
+    !isRecord(value) ||
+    ![3, 4].includes(Object.keys(value).length) ||
+    typeof value.active !== "boolean" ||
+    value.lifecycleState !== "ready" ||
+    !isRevision(value.revision) ||
+    !(value.sessionId === undefined || isNonEmptyString(value.sessionId))
   ) {
-    return value.lifecycleState === "ready";
+    return false;
   }
-  if (isInspectionSnapshot(value)) return true;
-  return false;
+  return value.active
+    ? isNonEmptyString(value.sessionId)
+    : value.sessionId === undefined;
+}
+
+function isSessionInitializeResult(
+  value: unknown,
+): value is SessionInitializeResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    isNonEmptyString(value.sessionId) &&
+    value.lifecycleState === "ready"
+  );
+}
+
+function isSessionCloseResult(value: unknown): value is SessionCloseResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    isNonEmptyString(value.closedSessionId) &&
+    value.lifecycleState === "ready"
+  );
+}
+
+function isBrowserStatusResult(value: unknown): value is BrowserStatusResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    isLifecycleState(value.lifecycleState) &&
+    typeof value.contextActive === "boolean" &&
+    typeof value.pageAvailable === "boolean" &&
+    isRevision(value.revision)
+  );
+}
+
+function isBrowserLaunchResult(value: unknown): value is BrowserLaunchResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 3 &&
+    value.lifecycleState === "ready" &&
+    value.contextActive === true &&
+    value.pageAvailable === true
+  );
+}
+
+function isBrowserCloseResult(value: unknown): value is BrowserCloseResult {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 4 &&
+    value.lifecycleState === "closed" &&
+    value.contextActive === false &&
+    value.pageAvailable === false &&
+    typeof value.alreadyClosed === "boolean"
+  );
+}
+
+function isAutomationCommandResult(
+  value: unknown,
+): value is AutomationCommandResult {
+  return (
+    isWorkerPingResult(value) ||
+    isAutomationSessionStatus(value) ||
+    isSessionInitializeResult(value) ||
+    isSessionCloseResult(value) ||
+    isBrowserStatusResult(value) ||
+    isBrowserLaunchResult(value) ||
+    isBrowserCloseResult(value) ||
+    (isRecord(value) && isInspectionSnapshot(value)) ||
+    isApplicationPageModelV1(value)
+  );
 }
 
 export function isAutomationResponse(
@@ -517,14 +621,19 @@ export function isAutomationResponse(
   ) {
     return false;
   }
-  if (value.status === "success")
-    return isAutomationCommandResult(value.result);
+  if (value.status === "success") {
+    return (
+      Object.keys(value).length === 5 && isAutomationCommandResult(value.result)
+    );
+  }
   return (
     value.status === "error" &&
+    Object.keys(value).length === 5 &&
     isRecord(value.error) &&
+    Object.keys(value.error).length === 2 &&
     typeof value.error.code === "string" &&
     AUTOMATION_ERROR_CODES.includes(value.error.code as AutomationErrorCode) &&
-    typeof value.error.message === "string"
+    isBoundedNonEmptyString(value.error.message, AUTOMATION_ERROR_MESSAGE_LIMIT)
   );
 }
 
@@ -535,24 +644,29 @@ export function isAutomationResponseForCommand(
   if (!isAutomationResponse(value) || value.status === "error") {
     return isAutomationResponse(value);
   }
-  const result = value.result;
+
   switch (commandType) {
     case "worker:ping":
-      return "available" in result;
+      return isWorkerPingResult(value.result);
     case "session:get-status":
-      return "active" in result;
+      return isAutomationSessionStatus(value.result);
     case "session:initialize":
-      return "sessionId" in result;
+      return isSessionInitializeResult(value.result);
     case "session:close":
-      return "closedSessionId" in result;
+      return isSessionCloseResult(value.result);
     case "browser:launch":
-      return "contextActive" in result && result.lifecycleState === "ready";
+      return isBrowserLaunchResult(value.result);
     case "browser:get-status":
-      return "contextActive" in result && "revision" in result;
+      return isBrowserStatusResult(value.result);
     case "page:inspect-url":
-      return "requestedUrl" in result && "fields" in result;
+      return isRecord(value.result) && isInspectionSnapshot(value.result);
+    case "page:get-application-model":
+      return (
+        isApplicationPageModelV1(value.result) &&
+        value.result.revision === value.revision
+      );
     case "browser:close":
-      return "alreadyClosed" in result && result.lifecycleState === "closed";
+      return isBrowserCloseResult(value.result);
   }
 }
 

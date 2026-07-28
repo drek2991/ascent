@@ -1,4 +1,5 @@
 import type {
+  ApplicationPageModelV1,
   BrowserStatusResult,
   PageInspectionSnapshot,
 } from "@ascent/shared";
@@ -57,6 +58,67 @@ class FakeBrowser implements BrowserAdapter {
       revision,
     }),
   );
+  getApplicationModel = vi.fn(
+    async (
+      snapshotId: string,
+      revision: number,
+      sessionId: string,
+    ): Promise<ApplicationPageModelV1> => {
+      void sessionId;
+      return {
+        applicationPageModelVersion: 1,
+        snapshotId,
+        pageInstanceId: "page-instance-1",
+        requestedUrl: "https://example.com/apply",
+        finalUrl: "https://example.com/apply",
+        url: "https://example.com/apply",
+        title: "Application",
+        capturedAt: "2026-07-21T12:02:00.000Z",
+        revision,
+        stabilizationStatus: "stable",
+        probableAts: "unknown",
+        atsEvidence: [],
+        mainPageSummary: {
+          visibleFormCount: 0,
+          visibleQuestionCount: 0,
+          visibleControlCount: 0,
+          visibleActionCount: 0,
+        },
+        forms: [],
+        actions: [],
+        messages: [],
+        frames: [
+          {
+            frameId: "00000000-0000-4000-8000-000000000001",
+            parentFrameId: null,
+            title: "Application",
+            url: "https://example.com/apply",
+            mainFrame: true,
+            sameOrigin: true,
+            accessible: true,
+            inspected: true,
+            warning: null,
+            ungroupedQuestions: [],
+            truncated: false,
+          },
+        ],
+        truncation: {
+          truncated: false,
+          reasons: [],
+          omitted: {
+            forms: 0,
+            sections: 0,
+            questions: 0,
+            controls: 0,
+            options: 0,
+            actions: 0,
+            messages: 0,
+            frames: 0,
+          },
+        },
+      };
+    },
+  );
 
   getStatus(revision: number): BrowserStatusResult {
     return {
@@ -77,6 +139,57 @@ async function initialize(runtime: AutomationWorkerRuntime) {
 }
 
 describe("automation worker runtime", () => {
+  it("sanitizes arbitrary shaped adapter errors", async () => {
+    const browser = new FakeBrowser();
+    browser.launch.mockRejectedValueOnce({
+      code: "EACCES",
+      message: "secret filesystem path /private/candidate-token",
+    });
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+
+    const response = await runtime.handle(
+      command("launch-shaped-error", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+
+    expect(response).toMatchObject({
+      status: "error",
+      revision: 1,
+      error: {
+        code: "INTERNAL_WORKER_ERROR",
+        message: "The worker could not complete the command.",
+      },
+    });
+    expect(JSON.stringify(response)).not.toContain("candidate-token");
+    expect(JSON.stringify(response)).not.toContain("EACCES");
+  });
+
+  it("sanitizes forged protocol-code adapter errors", async () => {
+    const browser = new FakeBrowser();
+    browser.launch.mockRejectedValueOnce({
+      code: "CHROME_NOT_INSTALLED",
+      message: "candidate@example.test secret token",
+    });
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+
+    const response = await runtime.handle(
+      command("launch-forged-error", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+
+    expect(response).toMatchObject({
+      status: "error",
+      error: { code: "INTERNAL_WORKER_ERROR" },
+    });
+    expect(JSON.stringify(response)).not.toContain("candidate@example.test");
+  });
+
   it("returns availability without incrementing revision", async () => {
     const runtime = new AutomationWorkerRuntime({ browser: new FakeBrowser() });
     const response = await runtime.handle(
@@ -173,6 +286,112 @@ describe("automation worker runtime", () => {
     });
   });
 
+  it("serializes overlapping mutations at the revision check", async () => {
+    const browser = new FakeBrowser();
+    let release!: () => void;
+    browser.launch.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            browser.lifecycleState = "ready";
+            browser.contextActive = true;
+            browser.pageAvailable = true;
+            resolve();
+          };
+        }),
+    );
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+
+    const launch = runtime.handle(
+      command("launch-concurrent", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+    const close = runtime.handle(
+      command("close-concurrent", "browser:close", 1),
+    );
+    await Promise.resolve();
+    release();
+
+    await expect(launch).resolves.toMatchObject({
+      status: "success",
+      revision: 2,
+    });
+    await expect(close).resolves.toMatchObject({
+      status: "error",
+      revision: 2,
+      error: { code: "REVISION_CONFLICT" },
+    });
+    expect(browser.close).not.toHaveBeenCalled();
+  });
+
+  it("captures a fresh read-only model per command and preserves duplicate semantics", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+    await initialize(runtime);
+    await runtime.handle(
+      command("launch-1", "browser:launch", 1, {
+        profilePath: "/trusted/profile",
+        chromeExecutablePath: "/trusted/chrome",
+      }),
+    );
+    const getModel = command("model-1", "page:get-application-model", null);
+
+    const first = await runtime.handle(getModel);
+    const duplicate = await runtime.handle(getModel);
+    const second = await runtime.handle(
+      command("model-2", "page:get-application-model", null),
+    );
+
+    expect(first).toEqual(duplicate);
+    expect(first).toMatchObject({
+      status: "success",
+      revision: 2,
+      result: { pageInstanceId: "page-instance-1", revision: 2 },
+    });
+    expect(second).toMatchObject({ status: "success", revision: 2 });
+    expect(browser.getApplicationModel).toHaveBeenCalledTimes(2);
+    expect(browser.getApplicationModel.mock.calls[0]?.[2]).toBe("session-1");
+    expect(browser.getApplicationModel.mock.calls[0]?.[0]).not.toBe(
+      browser.getApplicationModel.mock.calls[1]?.[0],
+    );
+    expect(runtime.getRevision()).toBe(2);
+
+    await expect(
+      runtime.handle(command("model-1", "worker:ping", null)),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "COMMAND_ID_CONFLICT" },
+    });
+  });
+
+  it("requires an active ready application page for model capture", async () => {
+    const browser = new FakeBrowser();
+    const runtime = new AutomationWorkerRuntime({ browser });
+
+    await expect(
+      runtime.handle(
+        command("model-no-session", "page:get-application-model", null),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      error: { code: "NO_ACTIVE_SESSION" },
+    });
+    await initialize(runtime);
+    await expect(
+      runtime.handle(
+        command("model-no-page", "page:get-application-model", null),
+      ),
+    ).resolves.toMatchObject({
+      status: "error",
+      revision: 1,
+      error: { code: "NO_LOADED_PAGE" },
+    });
+    expect(browser.getApplicationModel).not.toHaveBeenCalled();
+  });
+
   it("closes safely, increments once for state change, and is idempotent", async () => {
     const browser = new FakeBrowser();
     const runtime = new AutomationWorkerRuntime({ browser });
@@ -231,10 +450,7 @@ describe("automation worker runtime", () => {
 
   it("returns controlled launch and unexpected-close errors", async () => {
     const browser = new FakeBrowser();
-    browser.launch.mockRejectedValueOnce({
-      code: "CHROME_NOT_INSTALLED",
-      message: "Google Chrome is not installed in the expected location.",
-    });
+    browser.launch.mockRejectedValueOnce(new Error("missing Chrome"));
     const runtime = new AutomationWorkerRuntime({ browser });
     await initialize(runtime);
 
@@ -248,7 +464,7 @@ describe("automation worker runtime", () => {
     ).resolves.toMatchObject({
       status: "error",
       revision: 1,
-      error: { code: "CHROME_NOT_INSTALLED" },
+      error: { code: "INTERNAL_WORKER_ERROR" },
     });
 
     browser.lifecycleState = "failed";

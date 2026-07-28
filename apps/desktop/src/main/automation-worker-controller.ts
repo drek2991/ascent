@@ -5,6 +5,7 @@ import {
   isAutomationResponseForCommand,
   isAutomationWorkerReadyMessage,
   isAutomationWorkerShutdownAcknowledgement,
+  type ApplicationPageModelV1,
   type AutomationCommand,
   type AutomationErrorCode,
   type AutomationOperationResult,
@@ -67,7 +68,50 @@ export interface AutomationWorkerControllerOptions {
 const DEFAULT_STARTUP_TIMEOUT_MS = 5_000;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 3_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 5_000;
+const APPLICATION_MODEL_COMMAND_TIMEOUT_MS = 15_000;
 const BROWSER_COMMAND_TIMEOUT_MS = 45_000;
+const WORKER_ERROR_MESSAGES: Record<AutomationErrorCode, string> = {
+  UNSUPPORTED_PROTOCOL_VERSION:
+    "The automation protocol version is unsupported.",
+  UNKNOWN_COMMAND_TYPE: "The automation command type is unsupported.",
+  INVALID_COMMAND_PAYLOAD: "The automation command payload is invalid.",
+  REVISION_CONFLICT: "The automation state changed. Refresh and try again.",
+  COMMAND_ID_CONFLICT: "The automation command identifier was reused.",
+  SESSION_ALREADY_ACTIVE: "An automation session is already active.",
+  NO_ACTIVE_SESSION: "Initialize an automation session first.",
+  WORKER_UNAVAILABLE: "The automation worker is unavailable.",
+  WORKER_STARTUP_FAILURE: "The automation worker could not be started.",
+  WORKER_SHUTDOWN_TIMEOUT: "The automation worker did not stop in time.",
+  COMMAND_TIMEOUT: "The automation worker command timed out.",
+  INTERNAL_WORKER_ERROR:
+    "The automation worker could not complete the command.",
+  INVALID_URL: "Enter a valid application URL.",
+  DISALLOWED_URL_SCHEME: "Only approved application URL schemes are supported.",
+  NON_PUBLIC_NETWORK_DESTINATION:
+    "This URL does not resolve to a public internet destination.",
+  CHROME_NOT_INSTALLED:
+    "Google Chrome is not installed in the expected location.",
+  BROWSER_ALREADY_ACTIVE: "Google Chrome is already active.",
+  BROWSER_UNAVAILABLE: "Launch Google Chrome before continuing.",
+  BROWSER_LAUNCH_FAILED: "Google Chrome could not be launched.",
+  BROWSER_LAUNCH_TIMEOUT: "Google Chrome did not launch in time.",
+  BROWSER_UNEXPECTEDLY_CLOSED: "Google Chrome closed unexpectedly.",
+  NAVIGATION_FAILED: "The application URL could not be loaded.",
+  NAVIGATION_TIMEOUT: "The page did not finish initial loading in time.",
+  INSPECTION_FAILED: "The page inspection could not be completed.",
+  NO_LOADED_PAGE: "Load an application page before capturing its model.",
+  PAGE_INSPECTION_TIMEOUT:
+    "The application page inspection exceeded its deadline.",
+  PAGE_MODEL_INVALID: "The captured application page model was invalid.",
+  PAGE_CHANGED_DURING_INSPECTION:
+    "The page changed while its application model was being captured.",
+  FRAME_INSPECTION_FAILED: "The main application frame could not be inspected.",
+  MODEL_LIMIT_EXCEEDED: "The application page model exceeded its safe limit.",
+  UNSUPPORTED_MODEL_VERSION:
+    "The application page model version is unsupported.",
+  POPUP_BLOCKED: "An unexpected browser window was blocked.",
+  DOWNLOAD_BLOCKED: "An unexpected download was blocked.",
+};
 
 function protocolError(
   code: AutomationErrorCode,
@@ -211,6 +255,12 @@ export class AutomationWorkerController {
     url: string,
   ): Promise<AutomationOperationResult<PageInspectionSnapshot>> {
     return this.sendCommand("page:inspect-url", this.workerRevision, { url });
+  }
+
+  getApplicationPageModel(): Promise<
+    AutomationOperationResult<ApplicationPageModelV1>
+  > {
+    return this.sendCommand("page:get-application-model", null, {});
   }
 
   closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>> {
@@ -519,7 +569,12 @@ export class AutomationWorkerController {
             },
             commandType === "worker:ping" || commandType.endsWith("get-status")
               ? this.commandTimeoutMs
-              : Math.max(this.commandTimeoutMs, BROWSER_COMMAND_TIMEOUT_MS),
+              : commandType === "page:get-application-model"
+                ? Math.max(
+                    this.commandTimeoutMs,
+                    APPLICATION_MODEL_COMMAND_TIMEOUT_MS,
+                  )
+                : Math.max(this.commandTimeoutMs, BROWSER_COMMAND_TIMEOUT_MS),
           );
 
           this.pendingCommands.set(commandId, {
@@ -547,7 +602,13 @@ export class AutomationWorkerController {
       this.workerRevision = response.revision;
       this.status = { ...this.status, revision: this.workerRevision };
       if (response.status === "error") {
-        return { ok: false, error: response.error };
+        return {
+          ok: false,
+          error: protocolError(
+            response.error.code,
+            WORKER_ERROR_MESSAGES[response.error.code],
+          ),
+        };
       }
       return { ok: true, value: response.result as T };
     } catch (error) {
