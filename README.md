@@ -2,7 +2,7 @@
 
 Ascent is a desktop-first macOS job application assistant. The active product scope is the **Job Auto-Applier MVP**. Dashboard and job-tracking functionality are deferred to the later MLP portion.
 
-M0-005 adds local current-page answer drafts and an explicit, versioned dry-run fill plan on top of the read-only generic page model. It validates future-fill compatibility without interacting with or mutating Chrome.
+M0-005 adds local current-page answer drafts and an explicit, versioned dry-run fill plan on top of the read-only generic page model. M0-005A organizes that existing development workflow into scannable Connect, Inspect, Draft, and Review Plan stages, with readable question/plan cards and collapsed diagnostics. Neither milestone interacts with or mutates Chrome application fields.
 
 ## Prerequisites
 
@@ -60,7 +60,11 @@ npm ci
 npm run dev
 ```
 
-For M0-005, use the accepted HP Workday Create Account page. Start the worker and session, launch Chrome, inspect the URL, and wait for or refresh to the stable four-question model. Enter a synthetic email proposal in Ascent, do not enter either password, optionally propose the terms checkbox as true, and explicitly select **Generate Fill Plan**. Confirm the revision is unchanged; email is ready; both required passwords appear only in Missing Required as manual Chrome entry; the Prohibited plan-entry group is empty; the overall status is `needs-review`; terms is ready only when proposed; Create Account and the honeypot are absent; and Chrome fields remain unchanged. Edit the email and confirm the plan disappears, regenerate and confirm a new plan ID, refresh the model and confirm drafts and plan clear, then close Chrome, the session, and the worker. Physical macOS Chrome smoke verification for this corrected M0-005 behavior remains pending.
+For M0-005, use the accepted HP Workday Create Account page. Start the worker and session, launch Chrome, inspect the URL, and wait for or refresh to the stable four-question model. Enter a synthetic email proposal in Ascent, do not enter either password, optionally propose the terms checkbox as true, and explicitly select **Generate Fill Plan**. Confirm the revision is unchanged; email is ready; both required passwords appear only in Missing Required as manual Chrome entry; the Prohibited plan-entry group is empty; the overall status is `needs-review`; terms is ready only when proposed; Create Account and the honeypot are absent; and Chrome fields remain unchanged. Edit the email and confirm the plan disappears, regenerate and confirm a new plan ID, refresh the model and confirm drafts and plan clear, then close Chrome, the session, and the worker. This corrected M0-005 physical macOS smoke test passed before M0-005A implementation began.
+
+For M0-005A, repeat that flow and confirm the four visible workflow stages, compact Worker/Session/Chrome/Revision status header, current-page summary, Required and Optional badges, separate Editable/Manual completion/Unavailable/Prohibited states, and the **Current-page plan status** wording. Passwords must say **Manual entry required in Chrome. Ascent does not accept passwords.** and no password draft input may exist. The plan must show compact disposition counts, hide empty group bodies, and display both the full current-page scope disclaimer and full dry-run notice. Use the keyboard to operate all controls and the native Technical details, Frame summaries, Raw observed actions, Observed messages, model/plan warning, entry details, and Build diagnostics disclosures. At the 720-pixel minimum window width, long questions and URLs must wrap with no horizontal scrolling. Confirm Submit remains warning-styled metadata with no interactive control and Chrome remains unchanged.
+
+Open **Build diagnostics** and confirm the application package, automation protocol, application model, and fill-plan versions. The Git commit is collected only at compile time using a bounded fixed Git invocation and should match `git rev-parse --short=12 HEAD` for the tested build; if Git metadata was unavailable during the build, it safely displays `unknown`. No Git command runs in the packaged application.
 
 ## Repository structure
 
@@ -191,8 +195,8 @@ Unexpected Chrome closure changes browser lifecycle to `failed` without incremen
 
 ## Current limitations
 
-All automation/session state, command-ID cache entries, inspection snapshots, application page models, target metadata, answer drafts, fill plans, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. Physical-Mac Electron and visible Chrome smoke verification for M0-005 remains pending.
+All automation/session state, command-ID cache entries, inspection snapshots, application page models, target metadata, answer drafts, fill plans, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. Physical-Mac readability and build-diagnostics verification for M0-005A remains pending before merge.
 
-M0-005 intentionally does **not** implement browser form filling or editing, clicks or selection, application traversal, back/next execution, uploads, password or SSN handling, authentication management, profiles, answer matching, AI inference or generated writing, application records, approval, submission, dashboard functionality, ATS adapters or ATS-specific execution, cloud services, or application-content persistence.
+M0-005 and M0-005A intentionally do **not** implement browser form filling or editing, clicks or selection, application traversal, back/next execution, uploads, password or SSN handling, authentication management, profiles, answer matching, AI inference or generated writing, application records, approval, submission, dashboard functionality, ATS adapters or ATS-specific execution, cloud services, or application-content persistence.
 
 See [the approved architecture](docs/architecture.md) for the long-term system direction.

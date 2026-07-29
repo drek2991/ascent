@@ -35,6 +35,12 @@ describe("shared IPC contracts", () => {
     expect(Object.values(IPC_CHANNELS)).not.toContain(
       "automation:refresh-application-page-model",
     );
+    expect(Object.values(IPC_CHANNELS)).not.toContain(
+      "automation:execute-fill-plan",
+    );
+    expect(Object.values(IPC_CHANNELS)).not.toContain(
+      "app:get-build-diagnostics",
+    );
     expectTypeOf<AllowedIpcChannel>().toEqualTypeOf<
       | "app:get-metadata"
       | "app:health-check"

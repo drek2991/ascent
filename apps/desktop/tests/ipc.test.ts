@@ -111,5 +111,7 @@ describe("desktop application model IPC", () => {
     );
     expect(Object.keys(api)).not.toContain("resolveTarget");
     expect(Object.keys(api)).not.toContain("fillPage");
+    expect(Object.keys(api)).not.toContain("executeFillPlan");
+    expect(Object.keys(api)).not.toContain("getBuildDiagnostics");
   });
 });

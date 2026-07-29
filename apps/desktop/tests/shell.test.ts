@@ -11,6 +11,14 @@ import {
   canStopWorker,
   buildFillPlanRequest,
   countApplicationPageModel,
+  currentWorkflowStage,
+  describeCaptureStatus,
+  describeChromeStatus,
+  describeControlType,
+  describeFillPlanReason,
+  describeFillPlanStatus,
+  describeSessionStatus,
+  describeWorkerStatus,
   draftControlCategory,
   describeMissingRequiredReason,
   getApplicationPageModelPresentation,
@@ -177,6 +185,73 @@ describe("renderer shell state", () => {
     );
     expect(canCaptureApplicationPageModel("ready", inactive, ready, true)).toBe(
       false,
+    );
+  });
+
+  it("presents consistent text statuses and current workflow stages", () => {
+    const state = {
+      metadata: {
+        name: "Ascent",
+        version: "0.1.0",
+        scope: "Job Auto-Applier MVP" as const,
+      },
+      mainProcessConnected: true,
+      worker: { lifecycleState: "ready" as const, revision: 3 },
+      session: {
+        active: true,
+        sessionId: "session-1",
+        lifecycleState: "ready" as const,
+        revision: 3,
+      },
+      browser: {
+        lifecycleState: "ready" as const,
+        contextActive: true,
+        pageAvailable: true,
+        revision: 3,
+      },
+    };
+
+    expect(describeWorkerStatus("ready")).toEqual({
+      label: "Ready",
+      tone: "positive",
+    });
+    expect(describeWorkerStatus("failed")).toEqual({
+      label: "Failed",
+      tone: "danger",
+    });
+    expect(describeSessionStatus(state.session).label).toBe("Active");
+    expect(describeChromeStatus(state.browser).label).toBe("Connected");
+    expect(
+      describeChromeStatus({
+        ...state.browser,
+        lifecycleState: "failed",
+        contextActive: false,
+      }).label,
+    ).toBe("Connection failed");
+    expect(currentWorkflowStage(null, false, false)).toBe("connect");
+    expect(
+      currentWorkflowStage(
+        { ...state, worker: { lifecycleState: "stopped", revision: 3 } },
+        false,
+        false,
+      ),
+    ).toBe("connect");
+    expect(currentWorkflowStage(state, false, false)).toBe("inspect");
+    expect(currentWorkflowStage(state, true, false)).toBe("draft");
+    expect(currentWorkflowStage(state, true, true)).toBe("review-plan");
+  });
+
+  it("uses human-readable model and plan presentation without adding semantics", () => {
+    expect(describeCaptureStatus("stable")).toBe("Captured");
+    expect(describeCaptureStatus("timed-out")).toContain("warning");
+    expect(describeControlType("text")).toBe("Text input");
+    expect(describeControlType("password")).toBe("Password");
+    expect(describeFillPlanStatus("needs-review")).toBe("Needs review");
+    expect(describeFillPlanReason("FILE_UPLOAD_UNSUPPORTED")).toContain(
+      "manual completion",
+    );
+    expect(describeFillPlanReason("PROTECTED_IDENTIFICATION")).toContain(
+      "Policy prohibits",
     );
   });
 
@@ -826,6 +901,7 @@ describe("renderer shell state", () => {
       forms: 1,
       sections: 1,
       questions: 2,
+      requiredQuestions: 1,
       controls: 2,
       options: 1,
       actions: 0,

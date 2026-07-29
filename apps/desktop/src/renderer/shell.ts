@@ -3,12 +3,15 @@ import type {
   ApplicationMetadataResponse,
   ApplicationPageModelV1,
   AutomationOperationResult,
+  ApplicationControlType,
   AutomationProtocolError,
   AutomationSessionStatus,
   AutomationWorkerLifecycleState,
   AutomationWorkerStatus,
   BrowserStatusResult,
   CreateFillPlanRequestV1,
+  FillPlanReasonCode,
+  FillPlanStatus,
   FillPlanV1,
   ProposedAnswerV1,
 } from "@ascent/shared";
@@ -71,6 +74,72 @@ export async function loadShellState(api: AscentApi): Promise<ShellState> {
       ? browserResult.value
       : closedBrowser(worker.revision),
   };
+}
+
+export type WorkflowStage = "connect" | "inspect" | "draft" | "review-plan";
+
+export interface StatusPresentation {
+  label: string;
+  tone: "neutral" | "positive" | "warning" | "danger";
+}
+
+export function describeWorkerStatus(
+  state: AutomationWorkerLifecycleState,
+): StatusPresentation {
+  if (state === "ready") return { label: "Ready", tone: "positive" };
+  if (state === "failed") return { label: "Failed", tone: "danger" };
+  if (state === "starting") return { label: "Starting", tone: "warning" };
+  if (state === "stopping") return { label: "Stopping", tone: "warning" };
+  return { label: "Stopped", tone: "neutral" };
+}
+
+export function describeSessionStatus(
+  session: AutomationSessionStatus,
+): StatusPresentation {
+  return session.active
+    ? { label: "Active", tone: "positive" }
+    : { label: "Inactive", tone: "neutral" };
+}
+
+export function describeChromeStatus(
+  browser: BrowserStatusResult,
+): StatusPresentation {
+  if (browser.lifecycleState === "ready" && browser.contextActive) {
+    return { label: "Connected", tone: "positive" };
+  }
+  if (browser.lifecycleState === "failed") {
+    return { label: "Connection failed", tone: "danger" };
+  }
+  if (browser.lifecycleState === "launching") {
+    return { label: "Connecting", tone: "warning" };
+  }
+  if (browser.lifecycleState === "navigating") {
+    return { label: "Loading page", tone: "warning" };
+  }
+  if (browser.lifecycleState === "closing") {
+    return { label: "Closing", tone: "warning" };
+  }
+  return { label: "Closed", tone: "neutral" };
+}
+
+export function currentWorkflowStage(
+  state: ShellState | null,
+  hasModel: boolean,
+  hasPlan: boolean,
+): WorkflowStage {
+  if (!state) return "connect";
+  if (
+    state.worker.lifecycleState !== "ready" ||
+    !state.session.active ||
+    state.browser.lifecycleState !== "ready" ||
+    !state.browser.contextActive ||
+    !state.browser.pageAvailable
+  ) {
+    return "connect";
+  }
+  if (!hasModel) return "inspect";
+  if (!hasPlan) return "draft";
+  return "review-plan";
 }
 
 export function canStartWorker(state: AutomationWorkerLifecycleState) {
@@ -215,10 +284,13 @@ export function listDraftControls(
   return controls;
 }
 
+export type DraftControlCategory =
+  "supported" | "password" | "manual-only" | "prohibited";
+
 export function draftControlCategory({
   question,
   control,
-}: DraftControlBinding) {
+}: DraftControlBinding): DraftControlCategory {
   const evidence =
     `${question.label} ${control.accessibleName} ${control.autocomplete ?? ""}`
       .toLowerCase()
@@ -367,12 +439,14 @@ export function getApplicationPageModelPresentation(
 export function countApplicationPageModel(model: ApplicationPageModelV1) {
   let sections = 0;
   let questions = 0;
+  let requiredQuestions = 0;
   let controls = 0;
   let options = 0;
   const countQuestion = (
     question: ApplicationPageModelV1["frames"][number]["ungroupedQuestions"][number],
   ) => {
     questions += 1;
+    if (question.required) requiredQuestions += 1;
     controls += question.controls.length;
     for (const control of question.controls) {
       options += control.options.length;
@@ -392,12 +466,79 @@ export function countApplicationPageModel(model: ApplicationPageModelV1) {
     forms: model.forms.length,
     sections,
     questions,
+    requiredQuestions,
     controls,
     options,
     actions: model.actions.length,
     messages: model.messages.length,
     frames: model.frames.length,
   };
+}
+
+export function describeControlType(controlType: ApplicationControlType) {
+  const descriptions: Record<ApplicationControlType, string> = {
+    text: "Text input",
+    email: "Email input",
+    telephone: "Telephone input",
+    url: "URL input",
+    password: "Password",
+    number: "Number input",
+    date: "Date input",
+    month: "Month input",
+    time: "Time input",
+    textarea: "Long text",
+    "rich-text": "Rich text",
+    select: "Select menu",
+    combobox: "Combo box",
+    listbox: "List box",
+    spinbutton: "Number stepper",
+    radio: "Radio option",
+    "radio-group": "Radio group",
+    checkbox: "Checkbox",
+    "checkbox-group": "Checkbox group",
+    file: "File upload",
+    "button-like": "Button-like control",
+    unknown: "Unknown control",
+  };
+  return descriptions[controlType];
+}
+
+export function describeCaptureStatus(
+  status: ApplicationPageModelV1["stabilizationStatus"],
+) {
+  if (status === "stable") return "Captured";
+  if (status === "timed-out") return "Captured with stabilization warning";
+  return "Capture may be incomplete";
+}
+
+export function describeFillPlanStatus(status: FillPlanStatus) {
+  const descriptions: Record<FillPlanStatus, string> = {
+    ready: "Ready",
+    "needs-review": "Needs review",
+    blocked: "Blocked",
+    invalid: "Invalid",
+  };
+  return descriptions[status];
+}
+
+export function describeFillPlanReason(reason: FillPlanReasonCode) {
+  const descriptions: Record<FillPlanReasonCode, string> = {
+    ANSWER_READY: "Proposed answer is structurally ready",
+    ANSWER_REQUIRED: "An answer is required",
+    EXISTING_ANSWER_UNKNOWN: "Existing answer status requires review",
+    CONTROL_DISABLED: "The control is disabled",
+    CONTROL_READ_ONLY: "The control is read-only",
+    PASSWORD_PROTECTED: "Ascent does not accept passwords",
+    PROTECTED_IDENTIFICATION:
+      "Policy prohibits Ascent from accepting this identification value",
+    FILE_UPLOAD_UNSUPPORTED: "File upload requires manual completion",
+    RICH_TEXT_UNSUPPORTED: "Rich text requires manual completion",
+    OPTIONS_UNAVAILABLE: "Options are unavailable for safe planning",
+    CONTROL_KIND_UNSUPPORTED: "This control type is unsupported",
+    CONTROL_SEMANTICS_UNCERTAIN: "The control structure requires review",
+    MODEL_TRUNCATED: "The captured model was truncated",
+  };
+  return descriptions[reason];
 }
 
 export function displayOperationalError(error: AutomationProtocolError) {
