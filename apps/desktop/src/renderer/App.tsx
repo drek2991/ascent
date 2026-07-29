@@ -4,6 +4,9 @@ import type {
   ApplicationQuestionV1,
   ApplicationStructuralConstraintsV1,
   AutomationProtocolError,
+  FillPlanDisposition,
+  FillPlanV1,
+  ProposedAnswerV1,
 } from "@ascent/shared";
 import type { ShellState } from "./shell";
 import {
@@ -13,12 +16,16 @@ import {
   canInitializeSession,
   canInspectUrl,
   canLaunchBrowser,
+  buildFillPlanRequest,
   canStartWorker,
   canStopWorker,
   countApplicationPageModel,
+  describeMissingRequiredReason,
+  draftControlCategory,
   displayOperationalError,
   getApplicationPageModelPresentation,
   inspectAndCaptureApplicationPageModel,
+  listDraftControls,
   loadShellState,
   refreshApplicationPageModel,
   shortenModelId,
@@ -152,6 +159,247 @@ function QuestionList({
           </article>
         ))}
       </div>
+    </section>
+  );
+}
+
+function AnswerDrafts({
+  model,
+  drafts,
+  onChange,
+}: {
+  model: ApplicationPageModelV1;
+  drafts: ReadonlyMap<string, ProposedAnswerV1>;
+  onChange: (answer: ProposedAnswerV1 | null, controlId: string) => void;
+}) {
+  return (
+    <section className="draft-section" aria-labelledby="draft-heading">
+      <p className="eyebrow">Local answer draft</p>
+      <h3 id="draft-heading">Proposed answers</h3>
+      <p className="summary-note">
+        Drafts remain in memory and are tied to this page and snapshot.
+      </p>
+      <div className="draft-list">
+        {listDraftControls(model).map((binding) => {
+          const { question, control } = binding;
+          const category = draftControlCategory(binding);
+          const draft = drafts.get(control.controlId);
+          const label =
+            question.label || control.accessibleName || "Unlabelled question";
+          if (category !== "supported") {
+            return (
+              <article className="draft-control" key={control.controlId}>
+                <strong>{label}</strong>
+                <span className={`draft-classification ${category}`}>
+                  {category === "password"
+                    ? "Manual entry required in Chrome — not accepted by Ascent"
+                    : category === "prohibited"
+                      ? "Protected identification field — prohibited"
+                      : category === "manual-only"
+                        ? "Manual-only control"
+                        : "Unavailable for planning — review in Chrome"}
+                </span>
+              </article>
+            );
+          }
+          const update = (answer: ProposedAnswerV1["answer"] | null) =>
+            onChange(
+              answer
+                ? {
+                    questionId: question.questionId,
+                    controlId: control.controlId,
+                    answer,
+                  }
+                : null,
+              control.controlId,
+            );
+          if (control.controlType === "checkbox" && !control.multiple) {
+            return (
+              <label
+                className="draft-control checkbox-draft"
+                key={control.controlId}
+              >
+                <input
+                  type="checkbox"
+                  checked={
+                    draft?.answer.type === "boolean"
+                      ? draft.answer.value
+                      : false
+                  }
+                  onChange={(event) =>
+                    update({ type: "boolean", value: event.target.checked })
+                  }
+                />
+                <span>{label}</span>
+              </label>
+            );
+          }
+          const multiple =
+            control.multiple || control.controlType === "checkbox-group";
+          if (control.options.length > 0) {
+            const selected =
+              draft?.answer.type === "single-option"
+                ? [draft.answer.optionId]
+                : draft?.answer.type === "multi-option"
+                  ? draft.answer.optionIds
+                  : [];
+            return (
+              <label className="draft-control" key={control.controlId}>
+                <span>{label}</span>
+                <select
+                  multiple={multiple}
+                  value={selected}
+                  onChange={(event) => {
+                    const optionIds = Array.from(
+                      event.target.selectedOptions,
+                      (option) => option.value,
+                    );
+                    if (optionIds.length === 0) update(null);
+                    else if (multiple)
+                      update({ type: "multi-option", optionIds });
+                    else
+                      update({
+                        type: "single-option",
+                        optionId: optionIds[0]!,
+                      });
+                  }}
+                >
+                  {!multiple && <option value="">Select an option</option>}
+                  {control.options.map((option) => (
+                    <option
+                      key={option.id}
+                      value={option.id}
+                      disabled={option.disabled}
+                    >
+                      {option.label || "Unnamed option"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          }
+          const value = draft?.answer.type === "text" ? draft.answer.value : "";
+          const textType =
+            control.controlType === "email" ||
+            control.controlType === "url" ||
+            control.controlType === "date" ||
+            control.controlType === "month" ||
+            control.controlType === "time" ||
+            control.controlType === "number"
+              ? control.controlType
+              : control.controlType === "telephone"
+                ? "tel"
+                : "text";
+          return (
+            <label className="draft-control" key={control.controlId}>
+              <span>{label}</span>
+              {control.controlType === "textarea" ? (
+                <textarea
+                  value={value}
+                  maxLength={Math.min(
+                    control.constraints.maxLength ?? 5_000,
+                    5_000,
+                  )}
+                  onChange={(event) =>
+                    update({ type: "text", value: event.target.value })
+                  }
+                />
+              ) : (
+                <input
+                  type={textType}
+                  value={value}
+                  maxLength={Math.min(
+                    control.constraints.maxLength ?? 5_000,
+                    5_000,
+                  )}
+                  min={control.constraints.minValue ?? undefined}
+                  max={control.constraints.maxValue ?? undefined}
+                  onChange={(event) =>
+                    update({ type: "text", value: event.target.value })
+                  }
+                />
+              )}
+            </label>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const PLAN_GROUPS: Array<{ disposition: FillPlanDisposition; title: string }> =
+  [
+    { disposition: "ready", title: "Ready" },
+    { disposition: "needs-review", title: "Needs review" },
+    { disposition: "manual-only", title: "Manual-only" },
+    { disposition: "prohibited", title: "Prohibited" },
+    { disposition: "invalid", title: "Invalid" },
+  ];
+
+function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
+  return (
+    <section className="fill-plan" aria-labelledby="fill-plan-heading">
+      <div className="model-heading-row">
+        <div>
+          <p className="eyebrow">Validated plan</p>
+          <h3 id="fill-plan-heading">Dry-run fill plan</h3>
+        </div>
+        <span className="model-revision">{plan.status}</span>
+      </div>
+      <p className="dry-run-notice">
+        Dry run only — no changes have been made to Chrome.
+      </p>
+      {PLAN_GROUPS.map(({ disposition, title }) => {
+        const entries = plan.entries.filter(
+          (entry) => entry.disposition === disposition,
+        );
+        if (entries.length === 0) return null;
+        return (
+          <section className="plan-group" key={disposition}>
+            <h4>{title}</h4>
+            <ul className="plan-entry-list">
+              {entries.map((entry) => (
+                <li key={entry.planEntryId}>
+                  <div>
+                    <strong>
+                      {entry.questionLabel || "Unlabelled question"}
+                    </strong>
+                    <span>
+                      {entry.controlKind} · {entry.reasonCodes.join(", ")}
+                    </span>
+                    {entry.review.text !== null && (
+                      <span>
+                        {entry.review.text}
+                        {entry.review.truncated ? "…" : ""}
+                      </span>
+                    )}
+                  </div>
+                  <span>{entry.required ? "Required" : "Optional"}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      <section className="plan-group">
+        <h4>Missing required</h4>
+        {plan.missingRequired.length === 0 ? (
+          <p className="empty-model">
+            No known required questions are missing.
+          </p>
+        ) : (
+          <ul className="plan-entry-list">
+            {plan.missingRequired.map((entry) => (
+              <li key={`${entry.questionId}-${entry.controlId}`}>
+                <strong>
+                  {entry.questionLabel || "Unlabelled required question"}
+                </strong>
+                <span>{describeMissingRequiredReason(entry.reason)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </section>
   );
 }
@@ -448,14 +696,40 @@ export function App() {
   const [applicationUrl, setApplicationUrl] = useState("");
   const [applicationModel, setApplicationModel] =
     useState<ApplicationPageModelV1 | null>(null);
+  const [drafts, setDrafts] = useState<Map<string, ProposedAnswerV1>>(
+    new Map(),
+  );
+  const [fillPlan, setFillPlan] = useState<FillPlanV1 | null>(null);
   const shellStateRef = useRef<ShellState | null>(null);
 
-  const clearApplicationModel = () => setApplicationModel(null);
+  const clearDraftsAndPlan = () => {
+    setDrafts(new Map());
+    setFillPlan(null);
+  };
+  const clearApplicationModel = () => {
+    setApplicationModel(null);
+    clearDraftsAndPlan();
+  };
+  const replaceApplicationModel = (model: ApplicationPageModelV1) => {
+    clearDraftsAndPlan();
+    setApplicationModel(model);
+  };
+  const updateDraft = (answer: ProposedAnswerV1 | null, controlId: string) => {
+    setFillPlan(null);
+    setDrafts((current) => {
+      const next = new Map(current);
+      if (answer) next.set(controlId, answer);
+      else next.delete(controlId);
+      return next;
+    });
+  };
 
   const refresh = useCallback(async () => {
     const state = await loadShellState(window.ascent);
     if (shouldClearApplicationPageModel(shellStateRef.current, state)) {
       setApplicationModel(null);
+      setDrafts(new Map());
+      setFillPlan(null);
     }
     shellStateRef.current = state;
     setShellState(state);
@@ -479,6 +753,8 @@ export function App() {
       void refresh().catch(() => {
         setConnectionFailed(true);
         setApplicationModel(null);
+        setDrafts(new Map());
+        setFillPlan(null);
       });
     }, 2_000);
     return () => window.clearInterval(timer);
@@ -694,7 +970,7 @@ export function App() {
                     window.ascent,
                     applicationUrl,
                   ),
-                setApplicationModel,
+                replaceApplicationModel,
               );
             }}
           >
@@ -723,7 +999,7 @@ export function App() {
                           window.ascent,
                           clearApplicationModel,
                         ),
-                      setApplicationModel,
+                      replaceApplicationModel,
                     )
                   }
                 >
@@ -731,6 +1007,28 @@ export function App() {
                 </button>
               </div>
               <ModelView model={applicationModel} />
+              <AnswerDrafts
+                model={applicationModel}
+                drafts={drafts}
+                onChange={updateDraft}
+              />
+              <button
+                className="inspect-button"
+                type="button"
+                disabled={actionPending}
+                onClick={() =>
+                  void runAction(
+                    () =>
+                      window.ascent.createCurrentPageFillPlan(
+                        buildFillPlanRequest(applicationModel, drafts),
+                      ),
+                    setFillPlan,
+                  )
+                }
+              >
+                Generate Fill Plan
+              </button>
+              {fillPlan && <FillPlanReview plan={fillPlan} />}
             </>
           )}
         </section>
@@ -742,9 +1040,9 @@ export function App() {
         )}
 
         <p className="notice">
-          Inspection and model capture report bounded structural metadata only.
-          Observed actions are not interactive. Filling, traversal, review,
-          approval, and submission are not implemented.
+          Inspection, local answer drafts, and fill planning are
+          non-interactive. Dry-run plans do not change Chrome. Filling,
+          traversal, approval, and submission are not implemented.
         </p>
       </section>
     </main>

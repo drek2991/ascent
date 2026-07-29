@@ -6,6 +6,7 @@ import {
   type ApplicationPageModelV1,
   type AscentApi,
   type AutomationOperationResult,
+  type FillPlanV1,
   type HealthCheckResponse,
 } from "../src";
 
@@ -24,6 +25,7 @@ describe("shared IPC contracts", () => {
       getBrowserStatus: "automation:get-browser-status",
       inspectApplicationUrl: "automation:inspect-url",
       getCurrentApplicationPageModel: "automation:get-application-page-model",
+      createCurrentPageFillPlan: "automation:create-current-page-fill-plan",
       closeBrowser: "automation:close-browser",
     });
     expect(Object.values(IPC_CHANNELS)).not.toContain(
@@ -46,6 +48,7 @@ describe("shared IPC contracts", () => {
       | "automation:get-browser-status"
       | "automation:inspect-url"
       | "automation:get-application-page-model"
+      | "automation:create-current-page-fill-plan"
       | "automation:close-browser"
     >();
   });
@@ -66,6 +69,12 @@ describe("shared IPC contracts", () => {
     >().returns.toEqualTypeOf<
       Promise<AutomationOperationResult<ApplicationPageModelV1>>
     >();
+  });
+
+  it("exposes one narrow typed fill-plan method", () => {
+    expectTypeOf<
+      AscentApi["createCurrentPageFillPlan"]
+    >().returns.toEqualTypeOf<Promise<AutomationOperationResult<FillPlanV1>>>();
   });
 
   it("describes the application metadata response", () => {

@@ -1,4 +1,5 @@
 import type { ApplicationPageModelV1 } from "./application-page-model";
+import type { CreateFillPlanRequestV1, FillPlanV1 } from "./fill-plan";
 import type {
   AutomationOperationResult,
   AutomationSessionStatus,
@@ -24,6 +25,7 @@ export const IPC_CHANNELS = {
   getBrowserStatus: "automation:get-browser-status",
   inspectApplicationUrl: "automation:inspect-url",
   getCurrentApplicationPageModel: "automation:get-application-page-model",
+  createCurrentPageFillPlan: "automation:create-current-page-fill-plan",
   closeBrowser: "automation:close-browser",
 } as const;
 
@@ -73,5 +75,8 @@ export interface AscentApi {
   refreshCurrentApplicationPageModel(): Promise<
     AutomationOperationResult<ApplicationPageModelV1>
   >;
+  createCurrentPageFillPlan(
+    request: CreateFillPlanRequestV1,
+  ): Promise<AutomationOperationResult<FillPlanV1>>;
   closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>>;
 }

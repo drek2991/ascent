@@ -2,6 +2,12 @@ import {
   isApplicationPageModelV1,
   type ApplicationPageModelV1,
 } from "./application-page-model";
+import {
+  isCreateFillPlanRequestV1,
+  isFillPlanV1,
+  type CreateFillPlanRequestV1,
+  type FillPlanV1,
+} from "./fill-plan";
 
 export const AUTOMATION_PROTOCOL_VERSION = 1 as const;
 export const AUTOMATION_COMMAND_TYPES = [
@@ -13,6 +19,7 @@ export const AUTOMATION_COMMAND_TYPES = [
   "browser:get-status",
   "page:inspect-url",
   "page:get-application-model",
+  "page:create-fill-plan",
   "browser:close",
 ] as const;
 export const AUTOMATION_COMMAND_CACHE_LIMIT = 100;
@@ -58,6 +65,15 @@ export type AutomationErrorCode =
   | "FRAME_INSPECTION_FAILED"
   | "MODEL_LIMIT_EXCEEDED"
   | "UNSUPPORTED_MODEL_VERSION"
+  | "STALE_PAGE_INSTANCE"
+  | "STALE_SNAPSHOT"
+  | "TARGET_NOT_FOUND"
+  | "TARGET_ASSOCIATION_INVALID"
+  | "ANSWER_TYPE_INCOMPATIBLE"
+  | "OPTION_NOT_FOUND"
+  | "PROTECTED_FIELD"
+  | "FILL_PLAN_INVALID"
+  | "UNSUPPORTED_FILL_PLAN_VERSION"
   | "POPUP_BLOCKED"
   | "DOWNLOAD_BLOCKED";
 
@@ -107,6 +123,10 @@ export type PageGetApplicationModelCommand = AutomationCommandBase<
   "page:get-application-model",
   Readonly<Record<string, never>>
 > & { expectedRevision: null };
+export type PageCreateFillPlanCommand = AutomationCommandBase<
+  "page:create-fill-plan",
+  CreateFillPlanRequestV1
+> & { expectedRevision: null };
 export type BrowserCloseCommand = AutomationCommandBase<
   "browser:close",
   Readonly<Record<string, never>>
@@ -121,6 +141,7 @@ export type AutomationCommand =
   | BrowserGetStatusCommand
   | PageInspectUrlCommand
   | PageGetApplicationModelCommand
+  | PageCreateFillPlanCommand
   | BrowserCloseCommand;
 
 export interface WorkerPingResult {
@@ -209,7 +230,8 @@ export type AutomationCommandResult =
   | BrowserLaunchResult
   | BrowserCloseResult
   | PageInspectionSnapshot
-  | ApplicationPageModelV1;
+  | ApplicationPageModelV1
+  | FillPlanV1;
 
 export interface AutomationSuccessResponse {
   protocolVersion: typeof AUTOMATION_PROTOCOL_VERSION;
@@ -304,6 +326,15 @@ const AUTOMATION_ERROR_CODES: readonly AutomationErrorCode[] = [
   "FRAME_INSPECTION_FAILED",
   "MODEL_LIMIT_EXCEEDED",
   "UNSUPPORTED_MODEL_VERSION",
+  "STALE_PAGE_INSTANCE",
+  "STALE_SNAPSHOT",
+  "TARGET_NOT_FOUND",
+  "TARGET_ASSOCIATION_INVALID",
+  "ANSWER_TYPE_INCOMPATIBLE",
+  "OPTION_NOT_FOUND",
+  "PROTECTED_FIELD",
+  "FILL_PLAN_INVALID",
+  "UNSUPPORTED_FILL_PLAN_VERSION",
   "POPUP_BLOCKED",
   "DOWNLOAD_BLOCKED",
 ];
@@ -381,17 +412,45 @@ export function validateAutomationCommand(
     );
   }
 
-  const readOnly =
+  const emptyPayloadReadOnly =
     value.commandType === "worker:ping" ||
     value.commandType === "session:get-status" ||
     value.commandType === "browser:get-status" ||
     value.commandType === "page:get-application-model";
-  if (readOnly) {
+  if (emptyPayloadReadOnly) {
     if (value.expectedRevision !== null || !isEmptyRecord(value.payload)) {
       return validationError(
         commandId,
         "INVALID_COMMAND_PAYLOAD",
-        "Read-only commands require a null expected revision and empty payload.",
+        "Read-only commands require a null expected revision and valid typed payload.",
+      );
+    }
+    return { ok: true, command: value as unknown as AutomationCommand };
+  }
+  if (value.commandType === "page:create-fill-plan") {
+    if (value.expectedRevision !== null) {
+      return validationError(
+        commandId,
+        "INVALID_COMMAND_PAYLOAD",
+        "Read-only commands require a null expected revision and valid typed payload.",
+      );
+    }
+    if (
+      isRecord(value.payload) &&
+      "fillPlanVersion" in value.payload &&
+      value.payload.fillPlanVersion !== 1
+    ) {
+      return validationError(
+        commandId,
+        "UNSUPPORTED_FILL_PLAN_VERSION",
+        "Fill-plan version 1 is required.",
+      );
+    }
+    if (!isCreateFillPlanRequestV1(value.payload)) {
+      return validationError(
+        commandId,
+        "INVALID_COMMAND_PAYLOAD",
+        "The fill-plan request is invalid or exceeds its safe limits.",
       );
     }
     return { ok: true, command: value as unknown as AutomationCommand };
@@ -606,7 +665,8 @@ function isAutomationCommandResult(
     isBrowserLaunchResult(value) ||
     isBrowserCloseResult(value) ||
     (isRecord(value) && isInspectionSnapshot(value)) ||
-    isApplicationPageModelV1(value)
+    isApplicationPageModelV1(value) ||
+    isFillPlanV1(value)
   );
 }
 
@@ -641,9 +701,8 @@ export function isAutomationResponseForCommand(
   value: unknown,
   commandType: AutomationCommandType,
 ): value is AutomationResponse {
-  if (!isAutomationResponse(value) || value.status === "error") {
-    return isAutomationResponse(value);
-  }
+  if (!isAutomationResponse(value)) return false;
+  if (value.status === "error") return true;
 
   switch (commandType) {
     case "worker:ping":
@@ -664,6 +723,11 @@ export function isAutomationResponseForCommand(
       return (
         isApplicationPageModelV1(value.result) &&
         value.result.revision === value.revision
+      );
+    case "page:create-fill-plan":
+      return (
+        isFillPlanV1(value.result) &&
+        value.result.workerRevision === value.revision
       );
     case "browser:close":
       return isBrowserCloseResult(value.result);

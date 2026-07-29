@@ -535,15 +535,19 @@ describe("bounded application page model", () => {
 
     expect(registry.list()).toEqual(first.targets);
     for (const target of registry.list()) {
-      expect(Object.keys(target).sort()).toEqual([
-        "frameId",
-        "navigationGeneration",
-        "pageInstanceId",
-        "sessionId",
-        "snapshotId",
-        "targetId",
-        "targetType",
-      ]);
+      expect(Object.keys(target).sort()).toEqual(
+        [
+          "frameId",
+          "navigationGeneration",
+          "pageInstanceId",
+          "sessionId",
+          "snapshotId",
+          "targetId",
+          "targetType",
+          ...(target.questionId ? ["questionId"] : []),
+          ...(target.controlId ? ["controlId"] : []),
+        ].sort(),
+      );
       expect(target).not.toHaveProperty("selector");
       expect(target).not.toHaveProperty("elementHandle");
       expect(target).not.toHaveProperty("domPath");

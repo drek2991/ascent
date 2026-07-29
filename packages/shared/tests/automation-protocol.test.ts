@@ -81,6 +81,7 @@ describe("automation protocol validation", () => {
       "browser:get-status",
       "page:inspect-url",
       "page:get-application-model",
+      "page:create-fill-plan",
       "browser:close",
     ]);
   });
@@ -90,6 +91,16 @@ describe("automation protocol validation", () => {
     ["session:get-status", null, {}],
     ["browser:get-status", null, {}],
     ["page:get-application-model", null, {}],
+    [
+      "page:create-fill-plan",
+      null,
+      {
+        fillPlanVersion: 1,
+        pageInstanceId: "page-1",
+        snapshotId: "snapshot-1",
+        proposedAnswers: [],
+      },
+    ],
     ["session:initialize", 0, { sessionId: "session-1" }],
     [
       "browser:launch",
@@ -172,6 +183,34 @@ describe("automation protocol validation", () => {
     const result = validateAutomationCommand(input);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe(code);
+  });
+
+  it("requires null revision and strict fill-plan payload version", () => {
+    const payload = {
+      fillPlanVersion: 1,
+      pageInstanceId: "page-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [],
+    };
+    expect(
+      validateAutomationCommand({
+        ...baseCommand,
+        commandType: "page:create-fill-plan",
+        expectedRevision: 0,
+        payload,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "INVALID_COMMAND_PAYLOAD" } });
+    expect(
+      validateAutomationCommand({
+        ...baseCommand,
+        commandType: "page:create-fill-plan",
+        expectedRevision: null,
+        payload: { ...payload, fillPlanVersion: 2 },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "UNSUPPORTED_FILL_PLAN_VERSION" },
+    });
   });
 
   it("accepts the sanitized public-destination error", () => {

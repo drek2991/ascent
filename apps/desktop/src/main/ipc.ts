@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { app, type IpcMain } from "electron";
 import {
   IPC_CHANNELS,
+  isCreateFillPlanRequestV1,
   type ApplicationMetadataResponse,
   type HealthCheckResponse,
 } from "@ascent/shared";
@@ -60,6 +61,20 @@ export function registerApplicationIpc(
   );
   ipcMain.handle(IPC_CHANNELS.getCurrentApplicationPageModel, () =>
     automationWorker.getApplicationPageModel(),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.createCurrentPageFillPlan,
+    (_event, request: unknown) =>
+      isCreateFillPlanRequestV1(request)
+        ? automationWorker.createFillPlan(request)
+        : Promise.resolve({
+            ok: false as const,
+            error: {
+              code: "FILL_PLAN_INVALID" as const,
+              message:
+                "The fill plan request is invalid or exceeds its safe limits.",
+            },
+          }),
   );
   ipcMain.handle(IPC_CHANNELS.closeBrowser, () =>
     automationWorker.closeBrowser(),
