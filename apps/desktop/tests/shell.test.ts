@@ -26,8 +26,8 @@ import {
   shortenModelId,
   shouldClearApplicationPageModel,
 } from "../src/renderer/shell";
-import { createApplicationPageModelV2 } from "../../../packages/shared/tests/application-page-model.test";
-import { createFillPlanV2 } from "../../../packages/shared/tests/fill-plan.test";
+import { createApplicationPageModelV2 } from "../../../packages/shared/tests/fixtures/application-v2";
+import { createFillPlanV2 } from "../../../packages/shared/tests/fixtures/application-v2";
 
 const browser = (
   overrides: Partial<BrowserStatusResult> = {},

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_CHANNELS, type AscentApi } from "@ascent/shared";
-import { createApplicationPageModelV2 } from "../../../packages/shared/tests/application-page-model.test";
+import { createApplicationPageModelV2 } from "../../../packages/shared/tests/fixtures/application-v2";
 
 const electron = vi.hoisted(() => ({
   exposeInMainWorld: vi.fn(),

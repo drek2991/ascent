@@ -4,70 +4,8 @@ import {
   FILL_PLAN_VERSION,
   isCreateFillPlanRequestV2,
   isFillPlanV2,
-  type FillPlanV2,
 } from "../src";
-
-export function createFillPlanV2(): FillPlanV2 {
-  return {
-    fillPlanVersion: 2,
-    scope: "current-view",
-    planId: "plan-1",
-    createdAt: "2026-07-29T12:00:00.000Z",
-    sessionId: "session-1",
-    pageInstanceId: "page-1",
-    applicationViewId: "view-1",
-    snapshotId: "snapshot-1",
-    workerRevision: 3,
-    pagePurpose: "data-entry",
-    status: "ready",
-    viewReviewReasons: [],
-    entries: [
-      {
-        planEntryId: "entry-1",
-        questionId: "question-1",
-        questionLabel: "Email address",
-        documentOrder: 0,
-        requirementState: "required",
-        answerPolicy: "deterministic-profile",
-        choiceCardinality: null,
-        controls: [
-          {
-            controlId: "control-1",
-            controlType: "email",
-            semanticPart: null,
-            proposedAnswerType: "text",
-            review: {
-              kind: "text",
-              text: "synthetic@example.test",
-              truncated: false,
-            },
-            disposition: "ready",
-            reasonCodes: ["ANSWER_READY"],
-          },
-        ],
-        disposition: "ready",
-        reasonCodes: ["ANSWER_READY"],
-        userReviewRequired: false,
-        futureExecutionSupported: true,
-      },
-    ],
-    missingRequired: [],
-    counts: {
-      ready: 1,
-      "needs-review": 0,
-      "manual-only": 0,
-      prohibited: 0,
-      invalid: 0,
-    },
-    warnings: [],
-    truncation: {
-      truncated: false,
-      omittedPlanEntries: 0,
-      omittedMissingRequired: 0,
-      omittedWarnings: 0,
-    },
-  };
-}
+import { createFillPlanV2 } from "./fixtures/application-v2";
 
 describe("FillPlanV2", () => {
   it("exports version 2 and bounded request limits", () => {

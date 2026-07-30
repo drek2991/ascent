@@ -27,6 +27,18 @@ describe("typed IPC surface", () => {
       "automation:close-browser",
     ] satisfies AllowedIpcChannel[]);
   });
+  it("describes application metadata and health-check responses", () => {
+    expectTypeOf<
+      Awaited<ReturnType<AscentApi["getApplicationMetadata"]>>
+    >().toMatchTypeOf<{
+      name: string;
+      version: string;
+      scope: "Job Auto-Applier MVP";
+    }>();
+    expectTypeOf<
+      Awaited<ReturnType<AscentApi["healthCheck"]>>
+    >().toEqualTypeOf<{ ok: true; service: "electron-main" }>();
+  });
   it("types application capture and planning as V2", () => {
     expectTypeOf<
       AscentApi["getCurrentApplicationPageModel"]
