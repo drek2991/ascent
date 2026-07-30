@@ -5,7 +5,7 @@ import {
   isAutomationResponseForCommand,
   isAutomationWorkerReadyMessage,
   isAutomationWorkerShutdownAcknowledgement,
-  type ApplicationPageModelV1,
+  type ApplicationPageModelV2,
   type AutomationCommand,
   type AutomationErrorCode,
   type AutomationOperationResult,
@@ -16,8 +16,8 @@ import {
   type BrowserCloseResult,
   type BrowserLaunchResult,
   type BrowserStatusResult,
-  type CreateFillPlanRequestV1,
-  type FillPlanV1,
+  type CreateFillPlanRequestV2,
+  type FillPlanV2,
   type PageInspectionSnapshot,
   type SessionCloseResult,
   type SessionInitializeResult,
@@ -113,6 +113,8 @@ const WORKER_ERROR_MESSAGES: Record<AutomationErrorCode, string> = {
     "The application page model version is unsupported.",
   STALE_PAGE_INSTANCE:
     "The application page changed. Capture a new model and try again.",
+  STALE_APPLICATION_VIEW:
+    "The application view changed. Capture a new model and try again.",
   STALE_SNAPSHOT:
     "The application model snapshot is stale. Refresh and try again.",
   TARGET_NOT_FOUND: "A proposed answer target is unavailable.",
@@ -273,14 +275,14 @@ export class AutomationWorkerController {
   }
 
   getApplicationPageModel(): Promise<
-    AutomationOperationResult<ApplicationPageModelV1>
+    AutomationOperationResult<ApplicationPageModelV2>
   > {
     return this.sendCommand("page:get-application-model", null, {});
   }
 
   createFillPlan(
-    request: CreateFillPlanRequestV1,
-  ): Promise<AutomationOperationResult<FillPlanV1>> {
+    request: CreateFillPlanRequestV2,
+  ): Promise<AutomationOperationResult<FillPlanV2>> {
     return this.sendCommand("page:create-fill-plan", null, request);
   }
 

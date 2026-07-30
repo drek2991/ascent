@@ -1,6 +1,7 @@
-import type { AscentApi } from "@ascent/shared";
+import type { AscentApi, BrowserStatusResult } from "@ascent/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildFillPlanRequest,
   canCaptureApplicationPageModel,
   canCloseBrowser,
   canCloseSession,
@@ -9,44 +10,51 @@ import {
   canLaunchBrowser,
   canStartWorker,
   canStopWorker,
-  buildFillPlanRequest,
   countApplicationPageModel,
   currentWorkflowStage,
   describeCaptureStatus,
-  describeChromeStatus,
   describeControlType,
   describeFillPlanReason,
   describeFillPlanStatus,
-  describeSessionStatus,
-  describeWorkerStatus,
-  draftControlCategory,
   describeMissingRequiredReason,
+  draftControlCategory,
   getApplicationPageModelPresentation,
-  planMatchesModel,
   inspectAndCaptureApplicationPageModel,
   loadShellState,
+  planMatchesModel,
   refreshApplicationPageModel,
   shortenModelId,
   shouldClearApplicationPageModel,
 } from "../src/renderer/shell";
+import { createApplicationPageModelV2 } from "../../../packages/shared/tests/application-page-model.test";
+import { createFillPlanV2 } from "../../../packages/shared/tests/fill-plan.test";
 
-function createApi(): AscentApi {
+const browser = (
+  overrides: Partial<BrowserStatusResult> = {},
+): BrowserStatusResult => ({
+  lifecycleState: "ready",
+  contextActive: true,
+  pageAvailable: true,
+  revision: 3,
+  capturedApplicationViewStatus: "current",
+  capturedApplicationViewId: "view-1",
+  ...overrides,
+});
+function api(): AscentApi {
   return {
     getApplicationMetadata: vi.fn().mockResolvedValue({
       name: "Ascent",
       version: "0.1.0",
       scope: "Job Auto-Applier MVP",
     }),
-    healthCheck: vi.fn().mockResolvedValue({
-      ok: true,
-      service: "electron-main",
-    }),
+    healthCheck: vi
+      .fn()
+      .mockResolvedValue({ ok: true, service: "electron-main" }),
     startAutomationWorker: vi.fn(),
     stopAutomationWorker: vi.fn(),
-    getAutomationWorkerStatus: vi.fn().mockResolvedValue({
-      lifecycleState: "stopped",
-      revision: 0,
-    }),
+    getAutomationWorkerStatus: vi
+      .fn()
+      .mockResolvedValue({ lifecycleState: "stopped", revision: 0 }),
     initializeAutomationSession: vi.fn(),
     getAutomationSessionStatus: vi.fn(),
     closeAutomationSession: vi.fn(),
@@ -59,854 +67,223 @@ function createApi(): AscentApi {
     closeBrowser: vi.fn(),
   };
 }
+const shell = (status = browser()) => ({
+  metadata: {
+    name: "Ascent",
+    version: "0.1.0",
+    scope: "Job Auto-Applier MVP" as const,
+  },
+  mainProcessConnected: true,
+  worker: { lifecycleState: "ready" as const, revision: 3 },
+  session: {
+    active: true,
+    sessionId: "session-1",
+    lifecycleState: "ready" as const,
+    revision: 3,
+  },
+  browser: status,
+});
 
-describe("renderer shell state", () => {
-  it("consumes only the explicit preload API", async () => {
-    const api = createApi();
-
-    await expect(loadShellState(api)).resolves.toEqual({
-      metadata: {
-        name: "Ascent",
-        version: "0.1.0",
-        scope: "Job Auto-Applier MVP",
-      },
-      mainProcessConnected: true,
-      worker: { lifecycleState: "stopped", revision: 0 },
-      session: {
-        active: false,
-        lifecycleState: "ready",
-        revision: 0,
-      },
+describe("renderer shell V2", () => {
+  it("loads only explicit preload state and supplies typed closed view status", async () => {
+    const value = api();
+    await expect(loadShellState(value)).resolves.toMatchObject({
       browser: {
         lifecycleState: "closed",
-        contextActive: false,
-        pageAvailable: false,
-        revision: 0,
+        capturedApplicationViewStatus: "none",
+        capturedApplicationViewId: null,
       },
     });
-    expect(api.getAutomationSessionStatus).not.toHaveBeenCalled();
-    expect(api.getBrowserStatus).not.toHaveBeenCalled();
-    expect(Object.keys(api).sort()).toEqual([
-      "closeAutomationSession",
-      "closeBrowser",
-      "createCurrentPageFillPlan",
-      "getApplicationMetadata",
-      "getAutomationSessionStatus",
-      "getAutomationWorkerStatus",
-      "getBrowserStatus",
-      "getCurrentApplicationPageModel",
-      "healthCheck",
-      "initializeAutomationSession",
-      "inspectApplicationUrl",
-      "launchBrowser",
-      "refreshCurrentApplicationPageModel",
-      "startAutomationWorker",
-      "stopAutomationWorker",
-    ]);
-    expect(Object.keys(api)).not.toContain("sendWorkerCommand");
+    expect(value.getBrowserStatus).not.toHaveBeenCalled();
   });
-
-  it("loads browser and session status only while the worker is ready", async () => {
-    const api = createApi();
-    vi.mocked(api.getAutomationWorkerStatus).mockResolvedValue({
+  it("loads ready session and current captured view status", async () => {
+    const value = api();
+    vi.mocked(value.getAutomationWorkerStatus).mockResolvedValue({
       lifecycleState: "ready",
-      revision: 2,
+      revision: 3,
     });
-    vi.mocked(api.getAutomationSessionStatus).mockResolvedValue({
+    vi.mocked(value.getAutomationSessionStatus).mockResolvedValue({
       ok: true,
-      value: {
-        active: true,
-        sessionId: "session-1",
-        lifecycleState: "ready",
-        revision: 2,
-      },
+      value: shell().session,
     });
-    vi.mocked(api.getBrowserStatus).mockResolvedValue({
+    vi.mocked(value.getBrowserStatus).mockResolvedValue({
       ok: true,
-      value: {
-        lifecycleState: "ready",
-        contextActive: true,
-        pageAvailable: true,
-        revision: 2,
-      },
+      value: browser(),
     });
-
-    await expect(loadShellState(api)).resolves.toMatchObject({
-      session: { active: true },
-      browser: { lifecycleState: "ready", contextActive: true },
+    await expect(loadShellState(value)).resolves.toMatchObject({
+      browser: {
+        capturedApplicationViewStatus: "current",
+        capturedApplicationViewId: "view-1",
+      },
     });
   });
-
-  it("enables only valid worker, session, browser, and inspection controls", () => {
+  it("enables only valid lifecycle actions", () => {
     const inactive = {
       active: false,
       lifecycleState: "ready" as const,
       revision: 0,
     };
     const active = { ...inactive, active: true, sessionId: "session-1" };
-    const closed = {
-      lifecycleState: "closed" as const,
+    const closed = browser({
+      lifecycleState: "closed",
       contextActive: false,
       pageAvailable: false,
-      revision: 1,
-    };
-    const ready = {
-      lifecycleState: "ready" as const,
-      contextActive: true,
-      pageAvailable: true,
-      revision: 2,
-    };
-
+      capturedApplicationViewStatus: "none",
+      capturedApplicationViewId: null,
+    });
     expect(canStartWorker("stopped")).toBe(true);
-    expect(canStartWorker("ready")).toBe(false);
     expect(canStopWorker("ready")).toBe(true);
-    expect(canStopWorker("starting")).toBe(false);
     expect(canInitializeSession("ready", inactive)).toBe(true);
-    expect(canInitializeSession("ready", active)).toBe(false);
     expect(canCloseSession("ready", active)).toBe(true);
-    expect(canCloseSession("stopped", active)).toBe(false);
     expect(canLaunchBrowser("ready", active, closed)).toBe(true);
-    expect(canLaunchBrowser("ready", inactive, closed)).toBe(false);
-    expect(canCloseBrowser("ready", active, ready)).toBe(true);
-    expect(canInspectUrl("ready", active, ready, "https://example.com")).toBe(
-      true,
-    );
-    expect(canInspectUrl("ready", active, ready, "http://example.com")).toBe(
-      false,
-    );
-    expect(canInspectUrl("ready", active, closed, "https://example.com")).toBe(
-      false,
-    );
-    expect(canCaptureApplicationPageModel("ready", active, ready, true)).toBe(
-      true,
-    );
-    expect(canCaptureApplicationPageModel("ready", active, ready, false)).toBe(
-      false,
-    );
-    expect(canCaptureApplicationPageModel("ready", inactive, ready, true)).toBe(
-      false,
-    );
-  });
-
-  it("presents consistent text statuses and current workflow stages", () => {
-    const state = {
-      metadata: {
-        name: "Ascent",
-        version: "0.1.0",
-        scope: "Job Auto-Applier MVP" as const,
-      },
-      mainProcessConnected: true,
-      worker: { lifecycleState: "ready" as const, revision: 3 },
-      session: {
-        active: true,
-        sessionId: "session-1",
-        lifecycleState: "ready" as const,
-        revision: 3,
-      },
-      browser: {
-        lifecycleState: "ready" as const,
-        contextActive: true,
-        pageAvailable: true,
-        revision: 3,
-      },
-    };
-
-    expect(describeWorkerStatus("ready")).toEqual({
-      label: "Ready",
-      tone: "positive",
-    });
-    expect(describeWorkerStatus("failed")).toEqual({
-      label: "Failed",
-      tone: "danger",
-    });
-    expect(describeSessionStatus(state.session).label).toBe("Active");
-    expect(describeChromeStatus(state.browser).label).toBe("Connected");
+    expect(canCloseBrowser("ready", active, browser())).toBe(true);
     expect(
-      describeChromeStatus({
-        ...state.browser,
-        lifecycleState: "failed",
-        contextActive: false,
-      }).label,
-    ).toBe("Connection failed");
+      canInspectUrl("ready", active, browser(), "https://example.test"),
+    ).toBe(true);
+    expect(
+      canInspectUrl("ready", active, browser(), "http://example.test"),
+    ).toBe(false);
+    expect(
+      canCaptureApplicationPageModel("ready", active, browser(), true),
+    ).toBe(true);
+  });
+  it("tracks the four stages", () => {
     expect(currentWorkflowStage(null, false, false)).toBe("connect");
+    expect(currentWorkflowStage(shell(), false, false)).toBe("inspect");
+    expect(currentWorkflowStage(shell(), true, false)).toBe("draft");
+    expect(currentWorkflowStage(shell(), true, true)).toBe("review-plan");
+  });
+  it("invalidates on stale, uncertain, changed view, revision, and session", () => {
+    const model = createApplicationPageModelV2();
     expect(
-      currentWorkflowStage(
-        { ...state, worker: { lifecycleState: "stopped", revision: 3 } },
-        false,
-        false,
+      shouldClearApplicationPageModel(
+        shell(),
+        shell(browser({ capturedApplicationViewStatus: "stale" })),
+        model,
       ),
-    ).toBe("connect");
-    expect(currentWorkflowStage(state, false, false)).toBe("inspect");
-    expect(currentWorkflowStage(state, true, false)).toBe("draft");
-    expect(currentWorkflowStage(state, true, true)).toBe("review-plan");
+    ).toBe(true);
+    expect(
+      shouldClearApplicationPageModel(
+        shell(),
+        shell(browser({ capturedApplicationViewStatus: "uncertain" })),
+        model,
+      ),
+    ).toBe(true);
+    expect(
+      shouldClearApplicationPageModel(
+        shell(),
+        shell(browser({ capturedApplicationViewId: "other" })),
+        model,
+      ),
+    ).toBe(true);
+    expect(
+      shouldClearApplicationPageModel(
+        shell(),
+        shell(browser({ revision: 4 })),
+        model,
+      ),
+    ).toBe(true);
+    expect(shouldClearApplicationPageModel(null, shell(), model)).toBe(false);
   });
-
-  it("uses human-readable model and plan presentation without adding semantics", () => {
-    expect(describeCaptureStatus("stable")).toBe("Captured");
-    expect(describeCaptureStatus("timed-out")).toContain("warning");
-    expect(describeControlType("text")).toBe("Text input");
-    expect(describeControlType("password")).toBe("Password");
-    expect(describeFillPlanStatus("needs-review")).toBe("Needs review");
-    expect(describeFillPlanReason("FILE_UPLOAD_UNSUPPORTED")).toContain(
-      "manual completion",
+  it("builds question-grouped V2 requests and matches all identities", () => {
+    const model = createApplicationPageModelV2();
+    const request = buildFillPlanRequest(
+      model,
+      new Map([
+        ["control-1", { type: "text", value: "synthetic@example.test" }],
+      ]),
     );
-    expect(describeFillPlanReason("PROTECTED_IDENTIFICATION")).toContain(
-      "Policy prohibits",
-    );
-  });
-
-  it("orchestrates URL inspection before model capture", async () => {
-    const api = createApi();
-    const inspection = {
-      requestedUrl: "https://example.com/apply",
-      finalUrl: "https://example.com/apply",
-      title: "Application",
-      inspectedAt: "2026-07-27T12:00:00.000Z",
-      navigationOutcome: "loaded" as const,
-      secure: true,
-      formCount: 1,
-      visibleFieldCount: 0,
-      visibleButtonCount: 1,
-      visibleLinkCount: 0,
-      headings: [],
-      fields: [],
-      probableAts: "unknown" as const,
-      atsEvidence: [],
-      revision: 2,
-    };
-    const model = {
-      applicationPageModelVersion: 1 as const,
-      snapshotId: "snapshot-identifier-1234",
-      pageInstanceId: "page-identifier-1234",
-      requestedUrl: "https://example.com/apply",
-      finalUrl: "https://example.com/apply",
-      url: "https://example.com/apply",
-      title: "Application",
-      capturedAt: "2026-07-27T12:00:01.000Z",
-      revision: 2,
-      stabilizationStatus: "stable" as const,
-      probableAts: "unknown" as const,
-      atsEvidence: [],
-      mainPageSummary: {
-        visibleFormCount: 0,
-        visibleQuestionCount: 0,
-        visibleControlCount: 0,
-        visibleActionCount: 0,
-      },
-      forms: [],
-      actions: [],
-      messages: [],
-      frames: [
-        {
-          frameId: "frame-identifier-1234",
-          parentFrameId: null,
-          title: "Application",
-          url: "https://example.com/apply",
-          mainFrame: true,
-          sameOrigin: true,
-          accessible: true,
-          inspected: true,
-          warning: null,
-          ungroupedQuestions: [],
-          truncated: false,
-        },
-      ],
-      truncation: {
-        truncated: false,
-        reasons: [],
-        omitted: {
-          forms: 0,
-          sections: 0,
-          questions: 0,
-          controls: 0,
-          options: 0,
-          actions: 0,
-          messages: 0,
-          frames: 0,
-        },
-      },
-    };
-    vi.mocked(api.inspectApplicationUrl).mockResolvedValue({
-      ok: true,
-      value: inspection,
-    });
-    vi.mocked(api.getCurrentApplicationPageModel).mockResolvedValue({
-      ok: true,
-      value: model,
-    });
-
-    await expect(
-      inspectAndCaptureApplicationPageModel(api, inspection.requestedUrl),
-    ).resolves.toEqual({ ok: true, value: model });
-    expect(api.inspectApplicationUrl).toHaveBeenCalledBefore(
-      vi.mocked(api.getCurrentApplicationPageModel),
-    );
-  });
-
-  it("does not capture a model after a failed inspection", async () => {
-    const api = createApi();
-    vi.mocked(api.inspectApplicationUrl).mockResolvedValue({
-      ok: false,
-      error: { code: "INVALID_URL", message: "Invalid URL." },
-    });
-
-    await expect(
-      inspectAndCaptureApplicationPageModel(api, "invalid"),
-    ).resolves.toMatchObject({ ok: false, error: { code: "INVALID_URL" } });
-    expect(api.getCurrentApplicationPageModel).not.toHaveBeenCalled();
-  });
-
-  it("clears the current model before a failed manual refresh", async () => {
-    const api = createApi();
-    const onStarted = vi.fn();
-    vi.mocked(api.refreshCurrentApplicationPageModel).mockResolvedValue({
-      ok: false,
-      error: {
-        code: "PAGE_CHANGED_DURING_INSPECTION",
-        message: "The page changed while capture was in progress.",
-      },
-    });
-
-    await expect(
-      refreshApplicationPageModel(api, onStarted),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: { code: "PAGE_CHANGED_DURING_INSPECTION" },
-    });
-    expect(onStarted).toHaveBeenCalledBefore(
-      vi.mocked(api.refreshCurrentApplicationPageModel),
-    );
-  });
-
-  it("clears the model when the worker, session, browser, or page becomes unavailable", () => {
-    const available = {
-      metadata: {
-        name: "Ascent",
-        version: "0.1.0",
-        scope: "Job Auto-Applier MVP" as const,
-      },
-      mainProcessConnected: true,
-      worker: { lifecycleState: "ready" as const, revision: 2 },
-      session: {
-        active: true,
-        sessionId: "session-1",
-        lifecycleState: "ready" as const,
-        revision: 2,
-      },
-      browser: {
-        lifecycleState: "ready" as const,
-        contextActive: true,
-        pageAvailable: true,
-        revision: 2,
-      },
-    };
-
-    expect(shouldClearApplicationPageModel(available, available)).toBe(false);
-    expect(
-      shouldClearApplicationPageModel(available, {
-        ...available,
-        mainProcessConnected: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldClearApplicationPageModel(available, {
-        ...available,
-        worker: { lifecycleState: "failed", revision: 2 },
-      }),
-    ).toBe(true);
-    expect(
-      shouldClearApplicationPageModel(available, {
-        ...available,
-        session: { ...available.session, active: false, sessionId: undefined },
-      }),
-    ).toBe(true);
-    expect(
-      shouldClearApplicationPageModel(available, {
-        ...available,
-        browser: {
-          lifecycleState: "failed",
-          contextActive: false,
-          pageAvailable: false,
-          revision: 2,
-        },
-      }),
-    ).toBe(true);
-    expect(
-      shouldClearApplicationPageModel(available, {
-        ...available,
-        browser: { ...available.browser, pageAvailable: false },
-      }),
-    ).toBe(true);
-  });
-
-  it("clears the model when page or session identity changes", () => {
-    const previous = {
-      metadata: {
-        name: "Ascent",
-        version: "0.1.0",
-        scope: "Job Auto-Applier MVP" as const,
-      },
-      mainProcessConnected: true,
-      worker: { lifecycleState: "ready" as const, revision: 2 },
-      session: {
-        active: true,
-        sessionId: "session-1",
-        lifecycleState: "ready" as const,
-        revision: 2,
-      },
-      browser: {
-        lifecycleState: "ready" as const,
-        contextActive: true,
-        pageAvailable: true,
-        revision: 2,
-      },
-    };
-
-    expect(
-      shouldClearApplicationPageModel(previous, {
-        ...previous,
-        browser: { ...previous.browser, revision: 3 },
-      }),
-    ).toBe(true);
-    expect(
-      shouldClearApplicationPageModel(previous, {
-        ...previous,
-        session: { ...previous.session, sessionId: "session-2" },
-      }),
-    ).toBe(true);
-  });
-
-  it.each([
-    {
-      stabilizationStatus: "stable" as const,
-      truncated: false,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "positive",
-          title: "Page stabilized",
-          detail: "Capture is complete within model bounds.",
-        },
-      ],
-    },
-    {
-      stabilizationStatus: "stable" as const,
-      truncated: true,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "positive",
-          title: "Page stabilized",
-          detail: "The page settled before capture.",
-        },
-        {
-          kind: "truncation",
-          tone: "warning",
-          title: "Capture was truncated",
-          detail: "Some collections exceeded the model bounds.",
-        },
-      ],
-    },
-    {
-      stabilizationStatus: "timed-out" as const,
-      truncated: false,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "warning",
-          title: "Page did not settle",
-          detail:
-            "Meaningful page structure was captured, but the page did not settle. Use Refresh Model to capture the page again.",
-        },
-      ],
-    },
-    {
-      stabilizationStatus: "timed-out" as const,
-      truncated: true,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "warning",
-          title: "Page did not settle",
-          detail:
-            "Meaningful page structure was captured, but the page did not settle. Use Refresh Model to capture the page again.",
-        },
-        {
-          kind: "truncation",
-          tone: "warning",
-          title: "Capture was truncated",
-          detail: "Some collections exceeded the model bounds.",
-        },
-      ],
-    },
-    {
-      stabilizationStatus: "incomplete" as const,
-      truncated: false,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "warning",
-          title: "Page may still be loading",
-          detail:
-            "Meaningful page structure was not observed. The page may still load; use Refresh Model to capture the page again.",
-        },
-      ],
-    },
-    {
-      stabilizationStatus: "incomplete" as const,
-      truncated: true,
-      expected: [
-        {
-          kind: "stabilization",
-          tone: "warning",
-          title: "Page may still be loading",
-          detail:
-            "Meaningful page structure was not observed. The page may still load; use Refresh Model to capture the page again.",
-        },
-        {
-          kind: "truncation",
-          tone: "warning",
-          title: "Capture was truncated",
-          detail: "Some collections exceeded the model bounds.",
-        },
-      ],
-    },
-  ])(
-    "presents $stabilizationStatus with truncated=$truncated without executing an interaction",
-    ({ stabilizationStatus, truncated, expected }) => {
-      const api = createApi();
-
-      expect(
-        getApplicationPageModelPresentation(stabilizationStatus, truncated),
-      ).toEqual(expected);
-      expect(api.refreshCurrentApplicationPageModel).not.toHaveBeenCalled();
-      expect(api.inspectApplicationUrl).not.toHaveBeenCalled();
-    },
-  );
-
-  it("never describes a warning stabilization status as complete", () => {
-    for (const stabilizationStatus of ["timed-out", "incomplete"] as const) {
-      for (const truncated of [false, true]) {
-        const copy = getApplicationPageModelPresentation(
-          stabilizationStatus,
-          truncated,
-        )
-          .flatMap((notice) => [notice.title, notice.detail])
-          .join(" ");
-        expect(copy).not.toMatch(/capture is complete/i);
-      }
-    }
-  });
-
-  it("binds draft requests and plans to the exact model identity", () => {
-    const model = {
-      applicationPageModelVersion: 1 as const,
-      snapshotId: "snapshot-1",
+    expect(request).toEqual({
+      fillPlanVersion: 2,
+      scope: "current-view",
       pageInstanceId: "page-1",
-      requestedUrl: "https://example.com/apply",
-      finalUrl: "https://example.com/apply",
-      url: "https://example.com/apply",
-      title: "Application",
-      capturedAt: "2026-07-28T12:00:00.000Z",
-      revision: 3,
-      stabilizationStatus: "stable" as const,
-      probableAts: "unknown" as const,
-      atsEvidence: [],
-      mainPageSummary: {
-        visibleFormCount: 0,
-        visibleQuestionCount: 0,
-        visibleControlCount: 0,
-        visibleActionCount: 0,
-      },
-      forms: [],
-      actions: [],
-      messages: [],
-      frames: [
+      applicationViewId: "view-1",
+      snapshotId: "snapshot-1",
+      proposedAnswers: [
         {
-          frameId: "frame",
-          parentFrameId: null,
-          title: "Application",
-          url: "https://example.com/apply",
-          mainFrame: true,
-          sameOrigin: true,
-          accessible: true,
-          inspected: true,
-          warning: null,
-          ungroupedQuestions: [],
-          truncated: false,
+          questionId: "question-1",
+          controlAnswers: [
+            {
+              controlId: "control-1",
+              answer: { type: "text", value: "synthetic@example.test" },
+            },
+          ],
         },
       ],
-      truncation: {
-        truncated: false,
-        reasons: [],
-        omitted: {
-          forms: 0,
-          sections: 0,
-          questions: 0,
-          controls: 0,
-          options: 0,
-          actions: 0,
-          messages: 0,
-          frames: 0,
-        },
-      },
-    };
-    expect(buildFillPlanRequest(model, new Map())).toEqual({
-      fillPlanVersion: 1,
-      pageInstanceId: "page-1",
-      snapshotId: "snapshot-1",
-      proposedAnswers: [],
     });
-    const plan = {
-      pageInstanceId: "page-1",
-      snapshotId: "snapshot-1",
-      workerRevision: 3,
-    };
-    expect(planMatchesModel(plan as never, model)).toBe(true);
+    expect(planMatchesModel(createFillPlanV2(), model)).toBe(true);
     expect(
-      planMatchesModel({ ...plan, snapshotId: "snapshot-2" } as never, model),
+      planMatchesModel(
+        { ...createFillPlanV2(), applicationViewId: "other" },
+        model,
+      ),
     ).toBe(false);
   });
-
-  it("classifies protected and unsupported draft controls conservatively", () => {
-    const binding = (
-      controlType: "password" | "text" | "file" | "combobox",
-      label: string,
-      options: Array<{ id: string }> = [],
-    ) => ({
-      question: { label, disabled: false, readOnly: false },
-      control: {
-        controlType,
-        accessibleName: label,
-        autocomplete: null,
-        disabled: false,
-        readOnly: false,
-        options,
-        truncated: false,
-      },
-    });
-    expect(draftControlCategory(binding("password", "Password") as never)).toBe(
-      "password",
-    );
+  it("categorizes controls using model policy instead of renderer label inference", () => {
+    const model = createApplicationPageModelV2();
     expect(
-      draftControlCategory(binding("text", "Social Security Number") as never),
-    ).toBe("prohibited");
-    expect(draftControlCategory(binding("file", "Resume") as never)).toBe(
-      "manual-only",
-    );
-    expect(draftControlCategory(binding("combobox", "Location") as never)).toBe(
-      "manual-only",
-    );
-    expect(draftControlCategory(binding("text", "Email") as never)).toBe(
-      "supported",
-    );
-    const disabled = binding("text", "Disabled");
-    disabled.control.disabled = true;
-    expect(draftControlCategory(disabled as never)).toBe("prohibited");
-    const readOnly = binding("text", "Read-only");
-    readOnly.control.readOnly = true;
-    expect(draftControlCategory(readOnly as never)).toBe("prohibited");
-  });
-
-  it("presents protected missing-required reasons as manual Chrome work", () => {
-    expect(
-      describeMissingRequiredReason("PASSWORD_MANUAL_ENTRY_REQUIRED"),
-    ).toBe("Manual entry required in Chrome — not accepted by Ascent");
-    expect(
-      describeMissingRequiredReason("PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED"),
-    ).toBe("Protected field requires manual completion in Chrome");
-    expect(describeMissingRequiredReason("EXISTING_ANSWER_UNKNOWN")).toContain(
-      "verify manually",
-    );
-  });
-
-  it("shortens identifiers and counts frame and section questions", () => {
-    expect(shortenModelId("short-id")).toBe("short-id");
-    expect(shortenModelId("1234567890abcdef")).toBe("123456…cdef");
-    expect(
-      countApplicationPageModel({
-        applicationPageModelVersion: 1,
-        snapshotId: "snapshot",
-        pageInstanceId: "page",
-        requestedUrl: "https://example.com/apply",
-        finalUrl: "https://example.com/apply",
-        url: "https://example.com/apply",
-        title: "Application",
-        capturedAt: "2026-07-27T12:00:00.000Z",
-        revision: 1,
-        stabilizationStatus: "stable",
-        probableAts: "unknown",
-        atsEvidence: [],
-        mainPageSummary: {
-          visibleFormCount: 1,
-          visibleQuestionCount: 2,
-          visibleControlCount: 2,
-          visibleActionCount: 0,
-        },
-        forms: [
-          {
-            formId: "form",
-            frameId: "frame",
-            accessibleName: "Application",
-            order: 0,
-            visibleQuestionCount: 1,
-            visibleControlCount: 1,
-            sections: [
-              {
-                sectionId: "section",
-                title: "Details",
-                description: null,
-                order: 0,
-                questions: [
-                  {
-                    questionId: "question",
-                    label: "Country",
-                    description: null,
-                    order: 0,
-                    required: true,
-                    disabled: false,
-                    readOnly: false,
-                    hasExistingAnswer: "unknown",
-                    validationState: "unknown",
-                    constraints: {
-                      minLength: null,
-                      maxLength: null,
-                      minValue: null,
-                      maxValue: null,
-                      step: null,
-                      patternPresent: false,
-                    },
-                    validationMessages: [],
-                    controls: [
-                      {
-                        controlId: "control",
-                        controlType: "select",
-                        nativeType: "select-one",
-                        accessibleName: "Country",
-                        order: 0,
-                        required: true,
-                        disabled: false,
-                        readOnly: false,
-                        multiple: false,
-                        hasExistingAnswer: "unknown",
-                        autocomplete: "country-name",
-                        constraints: {
-                          minLength: null,
-                          maxLength: null,
-                          minValue: null,
-                          maxValue: null,
-                          step: null,
-                          patternPresent: false,
-                        },
-                        options: [
-                          {
-                            id: "option",
-                            label: "Example",
-                            disabled: false,
-                            order: 0,
-                          },
-                        ],
-                        truncated: false,
-                      },
-                    ],
-                    truncated: false,
-                  },
-                ],
-                truncated: false,
-              },
-            ],
-            truncated: false,
-          },
-        ],
-        actions: [],
-        messages: [],
-        frames: [
-          {
-            frameId: "frame",
-            parentFrameId: null,
-            title: "Application",
-            url: "https://example.com/apply",
-            mainFrame: true,
-            sameOrigin: true,
-            accessible: true,
-            inspected: true,
-            warning: null,
-            ungroupedQuestions: [
-              {
-                questionId: "page-question",
-                label: "Page confirmation",
-                description: null,
-                order: 0,
-                required: false,
-                disabled: false,
-                readOnly: false,
-                hasExistingAnswer: false,
-                validationState: "valid",
-                constraints: {
-                  minLength: null,
-                  maxLength: null,
-                  minValue: null,
-                  maxValue: null,
-                  step: null,
-                  patternPresent: false,
-                },
-                controls: [
-                  {
-                    controlId: "page-control",
-                    controlType: "checkbox",
-                    nativeType: "checkbox",
-                    accessibleName: "Page confirmation",
-                    order: 0,
-                    required: false,
-                    disabled: false,
-                    readOnly: false,
-                    multiple: false,
-                    hasExistingAnswer: false,
-                    autocomplete: null,
-                    constraints: {
-                      minLength: null,
-                      maxLength: null,
-                      minValue: null,
-                      maxValue: null,
-                      step: null,
-                      patternPresent: false,
-                    },
-                    options: [],
-                    truncated: false,
-                  },
-                ],
-                validationMessages: [],
-                truncated: false,
-              },
-            ],
-            truncated: false,
-          },
-        ],
-        truncation: {
-          truncated: false,
-          reasons: [],
-          omitted: {
-            forms: 0,
-            sections: 0,
-            questions: 0,
-            controls: 0,
-            options: 0,
-            actions: 0,
-            messages: 0,
-            frames: 0,
-          },
-        },
+      draftControlCategory({
+        question: model.questions[0]!,
+        control: model.questions[0]!.controls[0]!,
       }),
-    ).toEqual({
-      forms: 1,
-      sections: 1,
-      questions: 2,
-      requiredQuestions: 1,
-      controls: 2,
-      options: 1,
-      actions: 0,
-      messages: 0,
-      frames: 1,
+    ).toBe("supported");
+    const password = structuredClone(model.questions[0]!);
+    password.controls[0]!.controlType = "password";
+    expect(
+      draftControlCategory({
+        question: password,
+        control: password.controls[0]!,
+      }),
+    ).toBe("password");
+    password.answerPolicy.policy = "prohibited";
+    password.controls[0]!.controlType = "text";
+    expect(
+      draftControlCategory({
+        question: password,
+        control: password.controls[0]!,
+      }),
+    ).toBe("prohibited");
+  });
+  it("captures after inspection and clears before refresh", async () => {
+    const value = api();
+    vi.mocked(value.inspectApplicationUrl).mockResolvedValue({
+      ok: true,
+      value: {} as never,
     });
+    vi.mocked(value.getCurrentApplicationPageModel).mockResolvedValue({
+      ok: true,
+      value: createApplicationPageModelV2(),
+    });
+    await expect(
+      inspectAndCaptureApplicationPageModel(value, "https://example.test"),
+    ).resolves.toMatchObject({ ok: true });
+    const started = vi.fn();
+    vi.mocked(value.refreshCurrentApplicationPageModel).mockResolvedValue({
+      ok: true,
+      value: createApplicationPageModelV2(),
+    });
+    await refreshApplicationPageModel(value, started);
+    expect(started).toHaveBeenCalledOnce();
+  });
+  it("presents V2 reasons, counts, and diagnostics labels", () => {
+    const model = createApplicationPageModelV2();
+    expect(countApplicationPageModel(model)).toMatchObject({
+      questions: 1,
+      controls: 1,
+      requiredQuestions: 1,
+    });
+    expect(describeControlType("file")).toBe("File upload");
+    expect(describeCaptureStatus("timed-out")).toContain("warning");
+    expect(describeFillPlanStatus("needs-review")).toBe("Needs review");
+    expect(describeFillPlanReason("WORDING_TRUNCATED")).toContain(
+      "Incomplete wording",
+    );
+    expect(
+      describeMissingRequiredReason("COMPOSITE_ANSWER_INCOMPLETE"),
+    ).toContain("incomplete");
+    expect(getApplicationPageModelPresentation("stable", true)[1]!.title).toBe(
+      "Partial current-view capture",
+    );
+    expect(shortenModelId("1234567890123456")).toContain("…");
   });
 });

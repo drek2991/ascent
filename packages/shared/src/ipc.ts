@@ -1,5 +1,5 @@
-import type { ApplicationPageModelV1 } from "./application-page-model";
-import type { CreateFillPlanRequestV1, FillPlanV1 } from "./fill-plan";
+import type { ApplicationPageModelV2 } from "./application-page-model";
+import type { CreateFillPlanRequestV2, FillPlanV2 } from "./fill-plan";
 import type {
   AutomationOperationResult,
   AutomationSessionStatus,
@@ -70,13 +70,13 @@ export interface AscentApi {
     url: string,
   ): Promise<AutomationOperationResult<PageInspectionSnapshot>>;
   getCurrentApplicationPageModel(): Promise<
-    AutomationOperationResult<ApplicationPageModelV1>
+    AutomationOperationResult<ApplicationPageModelV2>
   >;
   refreshCurrentApplicationPageModel(): Promise<
-    AutomationOperationResult<ApplicationPageModelV1>
+    AutomationOperationResult<ApplicationPageModelV2>
   >;
   createCurrentPageFillPlan(
-    request: CreateFillPlanRequestV1,
-  ): Promise<AutomationOperationResult<FillPlanV1>>;
+    request: CreateFillPlanRequestV2,
+  ): Promise<AutomationOperationResult<FillPlanV2>>;
   closeBrowser(): Promise<AutomationOperationResult<BrowserCloseResult>>;
 }

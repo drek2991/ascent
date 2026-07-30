@@ -1,462 +1,508 @@
 import { describe, expect, it } from "vitest";
-import type { ApplicationControlType, ProposedAnswerV1 } from "@ascent/shared";
 import {
   ApplicationTargetRegistry,
   buildApplicationPageModel,
   type RawApplicationControl,
-  type RawApplicationQuestion,
+  type RawApplicationFrame,
 } from "../src/application-model";
 import { createFillPlan } from "../src/fill-planner";
 
-function control(
-  controlType: ApplicationControlType,
-  overrides: Partial<RawApplicationControl> = {},
-): RawApplicationControl {
-  return {
-    controlType,
-    nativeType: controlType,
-    accessibleName: controlType,
-    required: false,
-    disabled: false,
-    readOnly: false,
-    autocomplete: null,
-    options: [],
-    ...overrides,
-  };
-}
-
-function fixture(questions: RawApplicationQuestion[]) {
+function setup(
+  controls: RawApplicationControl[],
+  overrides: {
+    label?: string;
+    required?: boolean;
+    identityReliability?: "reliable" | "uncertain";
+    pagePurpose?:
+      "data-entry" | "review" | "review-submit-boundary" | "unknown";
+  } = {},
+) {
   let id = 0;
+  const raw: RawApplicationFrame = {
+    parentIndex: null,
+    title: "Application",
+    url: "https://jobs.example.test/apply",
+    sameOrigin: true,
+    accessible: true,
+    content: {
+      title: "Application",
+      forms: [
+        {
+          accessibleName: "Application",
+          sections: [
+            {
+              title: "Questions",
+              description: null,
+              questions:
+                controls.length > 0
+                  ? [
+                      {
+                        label: overrides.label ?? "Question",
+                        description: null,
+                        required: overrides.required,
+                        controls,
+                      },
+                    ]
+                  : [],
+            },
+          ],
+        },
+      ],
+      actions:
+        overrides.pagePurpose === "review-submit-boundary"
+          ? [
+              { formIndex: 0, label: "Review", disabled: false },
+              { formIndex: 0, label: "Submit application", disabled: false },
+            ]
+          : [],
+      messages: [],
+      pagePurpose: overrides.pagePurpose,
+    },
+  };
   const built = buildApplicationPageModel({
     snapshotId: "snapshot-1",
     pageInstanceId: "page-1",
-    requestedUrl: "https://example.com/apply",
-    url: "https://example.com/apply",
+    applicationViewId: "view-1",
+    identityReliability: overrides.identityReliability ?? "reliable",
+    requestedUrl: "https://jobs.example.test/apply",
+    url: "https://jobs.example.test/apply",
+    probableAts: "unknown",
+    atsEvidence: [],
     title: "Application",
-    capturedAt: "2026-07-28T12:00:00.000Z",
+    capturedAt: "2026-07-29T12:00:00.000Z",
     revision: 3,
     stabilizationStatus: "stable",
+    frames: [raw],
     sessionId: "session-1",
     navigationGeneration: 1,
-    createTargetId: () => `target-${++id}`,
-    frames: [
-      {
-        parentIndex: null,
-        title: "Application",
-        url: "https://example.com/apply",
-        sameOrigin: true,
-        accessible: true,
-        content: {
-          title: "Application",
-          forms: [],
-          ungroupedQuestions: questions,
-          actions: [],
-          messages: [],
-        },
-      },
-    ],
+    createTargetId: () => `opaque-${++id}`,
   });
   const registry = new ApplicationTargetRegistry();
   registry.replace(built.targets);
-  const controls = built.model.frames[0]!.ungroupedQuestions.flatMap(
-    (question) =>
-      question.controls.map((item) => ({ question, control: item })),
-  );
-  const plan = (
-    proposedAnswers: ProposedAnswerV1[],
-    overrides: Partial<Parameters<typeof createFillPlan>[0]> = {},
-  ) =>
-    createFillPlan({
-      planId: "plan-1",
-      createdAt: "2026-07-28T12:01:00.000Z",
-      sessionId: "session-1",
-      pageInstanceId: "page-1",
-      snapshotId: "snapshot-1",
-      workerRevision: 3,
-      model: built.model,
-      targetRegistry: registry,
-      proposedAnswers,
-      ...overrides,
-    });
-  return { ...built, registry, controls, plan };
-}
-
-function proposal(
-  binding: ReturnType<typeof fixture>["controls"][number],
-  answer: ProposedAnswerV1["answer"],
-): ProposedAnswerV1 {
   return {
-    questionId: binding.question.questionId,
-    controlId: binding.control.controlId,
-    answer,
+    model: built.model,
+    registry,
+    plan: (
+      proposedAnswers: Parameters<typeof createFillPlan>[0]["proposedAnswers"],
+    ) =>
+      createFillPlan({
+        planId: "plan-1",
+        createdAt: "2026-07-29T12:01:00.000Z",
+        sessionId: "session-1",
+        pageInstanceId: "page-1",
+        applicationViewId: "view-1",
+        snapshotId: "snapshot-1",
+        workerRevision: 3,
+        model: built.model,
+        targetRegistry: registry,
+        proposedAnswers,
+      }),
   };
 }
+const textControl = (
+  overrides: Partial<RawApplicationControl> = {},
+): RawApplicationControl => ({
+  controlType: "text",
+  accessibleName: "Question",
+  disabled: false,
+  readOnly: false,
+  autocomplete: null,
+  options: [],
+  ...overrides,
+});
 
-function question(
-  label: string,
-  item: RawApplicationControl,
-  required = false,
-): RawApplicationQuestion {
-  return { label, description: null, required, controls: [item] };
-}
-
-describe("dry-run fill planner", () => {
-  it("accepts compatible text, boolean, and exact option answers in document order", () => {
-    const f = fixture([
-      question("Email", control("email", { required: true }), true),
-      question("Terms", control("checkbox")),
-      question(
-        "Country",
-        control("select", { options: [{ label: "Canada", disabled: false }] }),
-      ),
-      question(
-        "Skills",
-        control("checkbox-group", {
-          multiple: true,
-          options: [{ label: "TypeScript", disabled: false }],
-        }),
-      ),
-    ]);
-    const answers = [
-      proposal(f.controls[0]!, { type: "text", value: "person@example.test" }),
-      proposal(f.controls[1]!, { type: "boolean", value: true }),
-      proposal(f.controls[2]!, {
-        type: "single-option",
-        optionId: f.controls[2]!.control.options[0]!.id,
-      }),
-      proposal(f.controls[3]!, {
-        type: "multi-option",
-        optionIds: [f.controls[3]!.control.options[0]!.id],
-      }),
-    ];
-    const plan = f.plan(answers);
-    expect(plan.status).toBe("ready");
-    expect(plan.entries.map((entry) => entry.disposition)).toEqual([
-      "ready",
-      "ready",
-      "ready",
-      "ready",
-    ]);
-    expect(plan.entries[2]!.review.text).toBe("Canada");
-    expect(plan.entries[2]!.review.text).not.toBe(
-      f.controls[2]!.control.options[0]!.id,
+describe("fill planner V2", () => {
+  it("plans one logical composite question with ordered control reviews", () => {
+    const fixture = setup(
+      [
+        textControl({ accessibleName: "Month", semanticPart: "month" }),
+        textControl({ accessibleName: "Year", semanticPart: "year" }),
+      ],
+      { required: true },
     );
+    const question = fixture.model.questions[0]!;
+    const [month, year] = question.controls;
+    const plan = fixture.plan([
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          {
+            controlId: month!.controlId,
+            answer: { type: "text", value: "01" },
+          },
+          {
+            controlId: year!.controlId,
+            answer: { type: "text", value: "2026" },
+          },
+        ],
+      },
+    ]);
+    expect(plan.entries).toHaveLength(1);
+    expect(plan.entries[0]).toMatchObject({
+      disposition: "ready",
+      requirementState: "required",
+    });
+    expect(plan.entries[0]!.controls.map((item) => item.semanticPart)).toEqual([
+      "month",
+      "year",
+    ]);
+  });
+  it("makes partial composites review-required and missing-required", () => {
+    const fixture = setup(
+      [
+        textControl({ semanticPart: "month" }),
+        textControl({ semanticPart: "year" }),
+      ],
+      { required: true },
+    );
+    const question = fixture.model.questions[0]!;
+    const plan = fixture.plan([
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          {
+            controlId: question.controls[0]!.controlId,
+            answer: { type: "text", value: "01" },
+          },
+        ],
+      },
+    ]);
+    expect(plan.entries[0]!.reasonCodes).toContain(
+      "COMPOSITE_ANSWER_INCOMPLETE",
+    );
+    expect(plan.missingRequired[0]!.unresolvedControlIds).toEqual([
+      question.controls[1]!.controlId,
+    ]);
+  });
+  it("treats unanswered unspecified requirements as needs-review, not missing", () => {
+    const fixture = setup([textControl()]);
+    const plan = fixture.plan([]);
+    expect(plan.entries[0]).toMatchObject({
+      disposition: "needs-review",
+      reasonCodes: ["REQUIREMENT_UNSPECIFIED"],
+    });
     expect(plan.missingRequired).toEqual([]);
   });
-
+  it("keeps password and protected attempts value-free and blocked", () => {
+    const password = setup([textControl({ controlType: "password" })], {
+      required: true,
+    });
+    const question = password.model.questions[0]!;
+    const control = question.controls[0]!;
+    const plan = password.plan([
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          { controlId: control.controlId, attempt: "prohibited" },
+        ],
+      },
+    ]);
+    expect(plan.status).toBe("blocked");
+    expect(plan.entries[0]!.controls[0]).toMatchObject({
+      disposition: "prohibited",
+      review: { text: null },
+      reasonCodes: ["PASSWORD_PROTECTED"],
+    });
+    expect(JSON.stringify(plan)).not.toContain("value");
+    const protectedFixture = setup([textControl()], {
+      label: "National identification",
+      required: true,
+    });
+    const protectedQuestion = protectedFixture.model.questions[0]!;
+    expect(() =>
+      protectedFixture.plan([
+        {
+          questionId: protectedQuestion.questionId,
+          controlAnswers: [
+            {
+              controlId: protectedQuestion.controls[0]!.controlId,
+              answer: { type: "text", value: "sentinel" },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(expect.objectContaining({ code: "PROTECTED_FIELD" }));
+  });
+  it("keeps file controls manual-only with no file proposal type", () => {
+    const fixture = setup(
+      [
+        textControl({
+          controlType: "file",
+          fileUpload: {
+            acceptedTypes: [".pdf"],
+            multiple: false,
+            existingFileState: "absent",
+            instructionSummaries: [],
+          },
+        }),
+      ],
+      { required: true },
+    );
+    const question = fixture.model.questions[0]!;
+    const control = question.controls[0]!;
+    const plan = fixture.plan([
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          { controlId: control.controlId, attempt: "prohibited" },
+        ],
+      },
+    ]);
+    expect(plan.entries[0]!.controls[0]).toMatchObject({
+      disposition: "manual-only",
+      reasonCodes: ["FILE_UPLOAD_UNSUPPORTED"],
+    });
+    expect(plan.missingRequired[0]).toMatchObject({
+      reason: "EXISTING_ANSWER_UNKNOWN",
+    });
+  });
   it.each([
-    ["checkbox", { type: "text", value: "wrong" }],
-    ["text", { type: "boolean", value: true }],
-    ["date", { type: "text", value: "28/07/2026" }],
-    ["month", { type: "text", value: "July 2026" }],
-    ["time", { type: "text", value: "25:10" }],
-    ["number", { type: "text", value: "not a number" }],
-  ] as const)(
-    "rejects incompatible or malformed %s answers",
-    (kind, answer) => {
-      const f = fixture([question("Question", control(kind))]);
-      expect(() => f.plan([proposal(f.controls[0]!, answer)])).toThrow();
-    },
-  );
-
-  it("validates numeric ranges and maximum lengths", () => {
-    const f = fixture([
-      question(
-        "Years",
-        control("number", { constraints: { minValue: 2, maxValue: 10 } }),
-      ),
-      question("Code", control("text", { constraints: { maxLength: 3 } })),
+    [textControl({ disabled: true }), "CONTROL_DISABLED"],
+    [textControl({ readOnly: true }), "CONTROL_READ_ONLY"],
+    [textControl({ controlType: "rich-text" }), "RICH_TEXT_UNSUPPORTED"],
+    [textControl({ controlType: "unknown" }), "CONTROL_KIND_UNSUPPORTED"],
+    [
+      textControl({ controlType: "combobox", choiceCardinality: "single" }),
+      "OPTIONS_UNAVAILABLE",
+    ],
+    [textControl({ controlType: "radio" }), "CONTROL_SEMANTICS_UNCERTAIN"],
+  ] as const)("keeps manual target %# review-only", (rawControl, reason) => {
+    const fixture = setup([rawControl], { required: true });
+    const question = fixture.model.questions[0]!;
+    const plan = fixture.plan([
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          {
+            controlId: question.controls[0]!.controlId,
+            attempt: "prohibited",
+          },
+        ],
+      },
     ]);
-    expect(() =>
-      f.plan([proposal(f.controls[0]!, { type: "text", value: "11" })]),
-    ).toThrow();
-    expect(() =>
-      f.plan([proposal(f.controls[1]!, { type: "text", value: "four" })]),
-    ).toThrow();
-  });
-
-  it("rejects stale identity, missing targets, association mismatches, and unknown options", () => {
-    const f = fixture([
-      question(
-        "Choice A",
-        control("select", { options: [{ label: "A", disabled: false }] }),
-      ),
-      question(
-        "Choice B",
-        control("select", { options: [{ label: "B", disabled: false }] }),
-      ),
-    ]);
-    expect(() => f.plan([], { pageInstanceId: "old-page" })).toThrow();
-    expect(() => f.plan([], { snapshotId: "old-snapshot" })).toThrow();
-    const missing = proposal(f.controls[0]!, {
-      type: "single-option",
-      optionId: "missing",
+    expect(plan.entries[0]!.controls[0]).toMatchObject({
+      disposition: "manual-only",
+      reasonCodes: [reason],
+      review: { text: null },
     });
-    expect(() => f.plan([missing])).toThrow();
-    const mismatch = {
-      ...proposal(f.controls[0]!, {
-        type: "single-option",
-        optionId: f.controls[0]!.control.options[0]!.id,
+    expect(plan.status).toBe("needs-review");
+  });
+  it("requires reliable identity and rejects stale ownership, answer types, and options", () => {
+    const uncertain = setup([textControl()], {
+      identityReliability: "uncertain",
+    });
+    expect(() => uncertain.plan([])).toThrowError(
+      expect.objectContaining({ code: "STALE_APPLICATION_VIEW" }),
+    );
+    const fixture = setup([textControl()]);
+    const question = fixture.model.questions[0]!;
+    expect(() =>
+      fixture.plan([
+        {
+          questionId: question.questionId,
+          controlAnswers: [
+            {
+              controlId: "fabricated",
+              answer: { type: "text", value: "sentinel" },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(
+      expect.objectContaining({ code: "TARGET_ASSOCIATION_INVALID" }),
+    );
+    expect(() =>
+      fixture.plan([
+        {
+          questionId: question.questionId,
+          controlAnswers: [
+            {
+              controlId: question.controls[0]!.controlId,
+              answer: { type: "boolean", value: true },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(
+      expect.objectContaining({ code: "ANSWER_TYPE_INCOMPATIBLE" }),
+    );
+
+    const choice = setup([
+      textControl({
+        controlType: "select",
+        choiceCardinality: "single",
+        options: [{ label: "Alpha", disabled: false }],
       }),
-      questionId: f.controls[1]!.question.questionId,
+    ]);
+    const choiceQuestion = choice.model.questions[0]!;
+    expect(() =>
+      choice.plan([
+        {
+          questionId: choiceQuestion.questionId,
+          controlAnswers: [
+            {
+              controlId: choiceQuestion.controls[0]!.controlId,
+              answer: { type: "single-option", optionId: "fabricated" },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(expect.objectContaining({ code: "OPTION_NOT_FOUND" }));
+  });
+  it.each([
+    ["date", "2026-02-30"],
+    ["date", "02/28/2026"],
+    ["month", "2026-13"],
+    ["time", "25:00"],
+    ["number", "not-a-number"],
+  ] as const)("rejects structurally invalid %s text", (controlType, value) => {
+    const fixture = setup([textControl({ controlType })]);
+    const question = fixture.model.questions[0]!;
+    expect(() =>
+      fixture.plan([
+        {
+          questionId: question.questionId,
+          controlAnswers: [
+            {
+              controlId: question.controls[0]!.controlId,
+              answer: { type: "text", value },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(
+      expect.objectContaining({ code: "ANSWER_TYPE_INCOMPATIBLE" }),
+    );
+  });
+  it("validates numeric ranges and text length constraints", () => {
+    const numeric = setup([
+      textControl({
+        controlType: "number",
+        constraints: { minValue: 1, maxValue: 10 },
+      }),
+    ]);
+    const numericQuestion = numeric.model.questions[0]!;
+    expect(() =>
+      numeric.plan([
+        {
+          questionId: numericQuestion.questionId,
+          controlAnswers: [
+            {
+              controlId: numericQuestion.controls[0]!.controlId,
+              answer: { type: "text", value: "11" },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(
+      expect.objectContaining({ code: "ANSWER_TYPE_INCOMPATIBLE" }),
+    );
+
+    const bounded = setup([
+      textControl({ constraints: { minLength: 2, maxLength: 4 } }),
+    ]);
+    const boundedQuestion = bounded.model.questions[0]!;
+    for (const value of ["x", "12345"])
+      expect(() =>
+        bounded.plan([
+          {
+            questionId: boundedQuestion.questionId,
+            controlAnswers: [
+              {
+                controlId: boundedQuestion.controls[0]!.controlId,
+                answer: { type: "text", value },
+              },
+            ],
+          },
+        ]),
+      ).toThrowError(
+        expect.objectContaining({ code: "ANSWER_TYPE_INCOMPATIBLE" }),
+      );
+  });
+  it("rejects an unknown question before producing a plan", () => {
+    const fixture = setup([textControl()]);
+    expect(() =>
+      fixture.plan([
+        {
+          questionId: "fabricated-question",
+          controlAnswers: [
+            {
+              controlId: fixture.model.questions[0]!.controls[0]!.controlId,
+              answer: { type: "text", value: "sentinel" },
+            },
+          ],
+        },
+      ]),
+    ).toThrowError(expect.objectContaining({ code: "TARGET_NOT_FOUND" }));
+  });
+  it("classifies review-submit and zero-control views as review-required", () => {
+    const boundary = setup([], { pagePurpose: "review-submit-boundary" });
+    const plan = boundary.plan([]);
+    expect(plan.status).toBe("needs-review");
+    expect(plan.viewReviewReasons).toEqual(
+      expect.arrayContaining([
+        "no-answer-bearing-controls",
+        "review-page",
+        "submission-boundary",
+      ]),
+    );
+  });
+  it("respects existing-answer tri-state for required questions", () => {
+    const answered = setup([textControl({ hasExistingAnswer: true })], {
+      required: true,
+    });
+    expect(answered.plan([]).missingRequired).toEqual([]);
+
+    const unknown = setup([textControl({ hasExistingAnswer: "unknown" })], {
+      required: true,
+    });
+    expect(unknown.plan([]).missingRequired[0]).toMatchObject({
+      reason: "EXISTING_ANSWER_UNKNOWN",
+    });
+  });
+  it("bounds review text without changing the proposed answer input", () => {
+    const fixture = setup([textControl()]);
+    const question = fixture.model.questions[0]!;
+    const value = "x".repeat(501);
+    const proposedAnswers = [
+      {
+        questionId: question.questionId,
+        controlAnswers: [
+          {
+            controlId: question.controls[0]!.controlId,
+            answer: { type: "text" as const, value },
+          },
+        ],
+      },
+    ];
+    const plan = fixture.plan(proposedAnswers);
+    expect(plan.entries[0]!.controls[0]!.review).toMatchObject({
+      text: "x".repeat(500),
+      truncated: true,
+    });
+    expect(proposedAnswers[0]!.controlAnswers[0]!.answer.value).toBe(value);
+  });
+  it("forces truncated wording to needs-review", () => {
+    const fixture = setup([textControl()]);
+    fixture.model.questions[0]!.label = {
+      text: "x",
+      truncated: true,
+      originalLength: 2,
     };
-    expect(() => f.plan([mismatch])).toThrow();
-    f.registry.clear();
-    expect(() => f.plan([])).toThrow();
-  });
-
-  it("reports unanswered required protected fields for manual completion without blocking", () => {
-    const f = fixture([
-      question("Password", control("password"), true),
-      question("Social Security Number", control("text"), true),
-    ]);
-
-    const plan = f.plan([]);
-
-    expect(plan.status).toBe("needs-review");
-    expect(plan.entries).toEqual([]);
-    expect(plan.counts.prohibited).toBe(0);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "PASSWORD_MANUAL_ENTRY_REQUIRED",
-      "PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED",
-    ]);
-  });
-
-  it("keeps optional unanswered protected fields out of entries and ready status", () => {
-    const f = fixture([
-      question("Optional Password", control("password")),
-      question("Optional National ID", control("text")),
-    ]);
-
-    const plan = f.plan([]);
-
-    expect(plan.status).toBe("ready");
-    expect(plan.entries).toEqual([]);
-    expect(plan.missingRequired).toEqual([]);
-    expect(plan.counts.prohibited).toBe(0);
-  });
-
-  it("blocks supplied protected proposals without serializing their values", () => {
-    const f = fixture([
-      question("Password", control("password"), true),
-      question("Social Security Number", control("text"), true),
-    ]);
-    const passwordValue = "candidate-secret";
-    const identificationValue = "123-45-6789";
-
-    const plan = f.plan([
-      proposal(f.controls[0]!, { type: "text", value: passwordValue }),
-      proposal(f.controls[1]!, { type: "text", value: identificationValue }),
-    ]);
-
-    expect(plan.status).toBe("blocked");
-    expect(plan.entries).toMatchObject([
+    fixture.model.questions[0]!.truncated = true;
+    const q = fixture.model.questions[0]!;
+    const plan = fixture.plan([
       {
-        proposedAnswerType: "text",
-        disposition: "prohibited",
-        reasonCodes: ["PASSWORD_PROTECTED"],
-        futureExecutionSupported: false,
-        review: { kind: "none", text: null, truncated: false },
-      },
-      {
-        proposedAnswerType: "text",
-        disposition: "prohibited",
-        reasonCodes: ["PROTECTED_IDENTIFICATION"],
-        futureExecutionSupported: false,
-        review: { kind: "none", text: null, truncated: false },
+        questionId: q.questionId,
+        controlAnswers: [
+          {
+            controlId: q.controls[0]!.controlId,
+            answer: { type: "text", value: "safe" },
+          },
+        ],
       },
     ]);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "PASSWORD_MANUAL_ENTRY_REQUIRED",
-      "PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED",
-    ]);
-    expect(JSON.stringify(plan)).not.toContain(passwordValue);
-    expect(JSON.stringify(plan)).not.toContain(identificationValue);
-  });
-
-  it("keeps ready proposals ready while required passwords remain manual review", () => {
-    const f = fixture([
-      question("Email Address", control("email", { required: true }), true),
-      question("Password", control("password"), true),
-      question("Verify New Password", control("password"), true),
-      question("Terms", control("checkbox", { required: true }), true),
-    ]);
-
-    const plan = f.plan([
-      proposal(f.controls[0]!, {
-        type: "text",
-        value: "person@example.test",
-      }),
-      proposal(f.controls[3]!, { type: "boolean", value: true }),
-    ]);
-
-    expect(plan.status).toBe("needs-review");
-    expect(plan.entries.map((entry) => entry.disposition)).toEqual([
-      "ready",
-      "ready",
-    ]);
-    expect(plan.counts).toMatchObject({ ready: 2, prohibited: 0 });
-    expect(plan.missingRequired.map((entry) => entry.questionLabel)).toEqual([
-      "Password",
-      "Verify New Password",
-    ]);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "PASSWORD_MANUAL_ENTRY_REQUIRED",
-      "PASSWORD_MANUAL_ENTRY_REQUIRED",
-    ]);
-  });
-
-  it("keeps unknown protected existing-answer state in manual review", () => {
-    const f = fixture([question("Password", control("password"), true)]);
-
-    const plan = f.plan([]);
-
-    expect(f.controls[0]!.control.hasExistingAnswer).toBe("unknown");
-    expect(plan.status).toBe("needs-review");
-    expect(plan.entries).toEqual([]);
-    expect(plan.missingRequired).toMatchObject([
-      { reason: "PASSWORD_MANUAL_ENTRY_REQUIRED" },
-    ]);
-  });
-
-  it("prohibits disabled and read-only proposals without exposing their values", () => {
-    const f = fixture([
-      question(
-        "Disabled required",
-        control("text", { disabled: true, required: true }),
-        true,
-      ),
-      question(
-        "Read-only required",
-        control("text", { readOnly: true, required: true }),
-        true,
-      ),
-    ]);
-    f.controls.forEach((binding) => {
-      binding.control.hasExistingAnswer = false;
-      binding.question.hasExistingAnswer = false;
-    });
-    const disabledValue = "disabled-answer-value";
-    const readOnlyValue = "read-only-answer-value";
-
-    const plan = f.plan([
-      proposal(f.controls[0]!, { type: "text", value: disabledValue }),
-      proposal(f.controls[1]!, { type: "text", value: readOnlyValue }),
-    ]);
-
-    expect(plan.status).toBe("blocked");
-    expect(plan.entries).toMatchObject([
-      {
-        disposition: "prohibited",
-        reasonCodes: ["CONTROL_DISABLED"],
-        futureExecutionSupported: false,
-        review: { kind: "none", text: null },
-      },
-      {
-        disposition: "prohibited",
-        reasonCodes: ["CONTROL_READ_ONLY"],
-        futureExecutionSupported: false,
-        review: { kind: "none", text: null },
-      },
-    ]);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "CONTROL_DISABLED",
-      "CONTROL_READ_ONLY",
-    ]);
-    expect(JSON.stringify(plan)).not.toContain(disabledValue);
-    expect(JSON.stringify(plan)).not.toContain(readOnlyValue);
-  });
-
-  it("reports required disabled and read-only controls without proposals", () => {
-    const f = fixture([
-      question(
-        "Disabled required",
-        control("text", { disabled: true, required: true }),
-        true,
-      ),
-      question(
-        "Read-only required",
-        control("text", { readOnly: true, required: true }),
-        true,
-      ),
-    ]);
-    f.controls.forEach((binding) => {
-      binding.control.hasExistingAnswer = false;
-      binding.question.hasExistingAnswer = false;
-    });
-
-    const plan = f.plan([]);
-
-    expect(plan.status).toBe("needs-review");
-    expect(plan.entries).toEqual([]);
-    expect(plan.counts.prohibited).toBe(0);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "CONTROL_DISABLED",
-      "CONTROL_READ_ONLY",
-    ]);
-  });
-
-  it("classifies file, rich text, unknown, and optionless comboboxes as manual-only", () => {
-    const f = fixture([
-      question("Resume", control("file")),
-      question("Response", control("rich-text")),
-      question("Custom", control("unknown")),
-      question("Location", control("combobox")),
-    ]);
-    const plan = f.plan([]);
-    expect(plan.entries.map((entry) => entry.disposition)).toEqual([
-      "manual-only",
-      "manual-only",
-      "manual-only",
-      "manual-only",
-    ]);
-    expect(plan.status).toBe("needs-review");
-  });
-
-  it("keeps unanswered required manual-only controls in needs-review", () => {
-    const f = fixture([
-      question("Resume", control("file", { required: true }), true),
-    ]);
-    f.controls[0]!.control.hasExistingAnswer = false;
-    f.controls[0]!.question.hasExistingAnswer = false;
-
-    const plan = f.plan([]);
-
-    expect(plan.status).toBe("needs-review");
-    expect(plan.entries).toMatchObject([
-      { disposition: "manual-only", reasonCodes: ["FILE_UPLOAD_UNSUPPORTED"] },
-    ]);
-    expect(plan.counts.prohibited).toBe(0);
-    expect(plan.missingRequired).toMatchObject([
-      { reason: "NO_PROPOSED_ANSWER" },
-    ]);
-  });
-
-  it("reports required controls while respecting existing-answer tri-state", () => {
-    const f = fixture([
-      question("Required unknown", control("text", { required: true }), true),
-      question("Required false", control("text", { required: true }), true),
-      question("Optional", control("text"), false),
-    ]);
-    f.controls[1]!.control.hasExistingAnswer = false;
-    f.controls[1]!.question.hasExistingAnswer = false;
-    f.controls[2]!.control.hasExistingAnswer = false;
-    f.controls[2]!.question.hasExistingAnswer = false;
-    const plan = f.plan([]);
-    expect(plan.missingRequired.map((entry) => entry.reason)).toEqual([
-      "EXISTING_ANSWER_UNKNOWN",
-      "NO_PROPOSED_ANSWER",
-    ]);
-    expect(plan.status).toBe("needs-review");
-  });
-
-  it("keeps long answer review bounded while preserving the proposal input", () => {
-    const f = fixture([question("Essay", control("textarea"))]);
-    const value = "x".repeat(900);
-    const answer = proposal(f.controls[0]!, { type: "text", value });
-    const plan = f.plan([answer]);
-    expect((answer.answer as { value: string }).value).toBe(value);
-    expect(plan.entries[0]!.review.text).toHaveLength(500);
-    expect(plan.entries[0]!.review.truncated).toBe(true);
+    expect(plan.entries[0]).toMatchObject({ disposition: "needs-review" });
+    expect(plan.entries[0]!.reasonCodes).toContain("WORDING_TRUNCATED");
   });
 });

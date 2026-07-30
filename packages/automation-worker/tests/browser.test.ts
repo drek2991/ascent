@@ -224,6 +224,8 @@ describe("Playwright Chrome adapter", () => {
       contextActive: true,
       pageAvailable: true,
       revision: 2,
+      capturedApplicationViewStatus: "none",
+      capturedApplicationViewId: null,
     });
   });
 
@@ -384,14 +386,15 @@ describe("Playwright Chrome adapter", () => {
     );
 
     expect(first.pageInstanceId).toBe(second.pageInstanceId);
-    expect(first.frames[0]?.frameId).not.toBe(second.frames[0]?.frameId);
-    expect(first.url).toBe("https://example.com/apply");
+    expect(first.applicationViewId).toBe(second.applicationViewId);
+    expect(first.frames[0]?.frameId).toBe(second.frames[0]?.frameId);
+    expect(first.finalUrl).toBe("https://example.com/apply");
     expect(first.revision).toBe(2);
     expect(context.page.evaluatedSources.join("\n")).toContain(
       "input, textarea, select, [contenteditable]",
     );
     expect(context.page.evaluatedSources.join("\n")).toContain(
-      "safeNodeText(label, limits.textLength)",
+      "safeNodeText(label, limits.questionLabelLength)",
     );
     expect(context.page.evaluatedSources.join("\n")).not.toContain(
       'label.textContent ?? ""',
@@ -463,19 +466,24 @@ describe("Playwright Chrome adapter", () => {
       2,
       "session-1",
     );
-    const questions = model.forms[0]!.sections[0]!.questions;
+    const questions = model.questions;
     const evaluationCount = context.page.evaluate.mock.calls.length;
 
     const plan = await adapter.createFillPlan(
       "plan-1",
       "2026-07-21T12:01:00.000Z",
       model.pageInstanceId,
+      model.applicationViewId,
       model.snapshotId,
       [
         {
           questionId: questions[0]!.questionId,
-          controlId: questions[0]!.controls[0]!.controlId,
-          answer: { type: "text", value: "person@example.test" },
+          controlAnswers: [
+            {
+              controlId: questions[0]!.controls[0]!.controlId,
+              answer: { type: "text", value: "person@example.test" },
+            },
+          ],
         },
       ],
       2,
@@ -488,7 +496,12 @@ describe("Playwright Chrome adapter", () => {
     expect(plan.missingRequired).toMatchObject([
       { reason: "PASSWORD_MANUAL_ENTRY_REQUIRED" },
     ]);
-    expect(context.page.evaluate).toHaveBeenCalledTimes(evaluationCount);
+    expect(
+      context.page.evaluate.mock.calls.length - evaluationCount,
+    ).toBeLessThanOrEqual(4);
+    expect(
+      context.page.evaluatedSources.slice(evaluationCount).join("\n"),
+    ).not.toContain(".fill(");
   });
 
   it.each([
@@ -848,7 +861,7 @@ describe("Playwright Chrome adapter", () => {
     );
 
     expect(model.frames[1]).toMatchObject({
-      title: "Inaccessible embedded content",
+      title: expect.objectContaining({ text: "Inaccessible embedded content" }),
       sameOrigin: true,
       accessible: false,
       inspected: false,

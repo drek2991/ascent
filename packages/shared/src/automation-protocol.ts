@@ -1,12 +1,12 @@
 import {
-  isApplicationPageModelV1,
-  type ApplicationPageModelV1,
+  isApplicationPageModelV2,
+  type ApplicationPageModelV2,
 } from "./application-page-model";
 import {
-  isCreateFillPlanRequestV1,
-  isFillPlanV1,
-  type CreateFillPlanRequestV1,
-  type FillPlanV1,
+  isCreateFillPlanRequestV2,
+  isFillPlanV2,
+  type CreateFillPlanRequestV2,
+  type FillPlanV2,
 } from "./fill-plan";
 
 export const AUTOMATION_PROTOCOL_VERSION = 1 as const;
@@ -66,6 +66,7 @@ export type AutomationErrorCode =
   | "MODEL_LIMIT_EXCEEDED"
   | "UNSUPPORTED_MODEL_VERSION"
   | "STALE_PAGE_INSTANCE"
+  | "STALE_APPLICATION_VIEW"
   | "STALE_SNAPSHOT"
   | "TARGET_NOT_FOUND"
   | "TARGET_ASSOCIATION_INVALID"
@@ -125,7 +126,7 @@ export type PageGetApplicationModelCommand = AutomationCommandBase<
 > & { expectedRevision: null };
 export type PageCreateFillPlanCommand = AutomationCommandBase<
   "page:create-fill-plan",
-  CreateFillPlanRequestV1
+  CreateFillPlanRequestV2
 > & { expectedRevision: null };
 export type BrowserCloseCommand = AutomationCommandBase<
   "browser:close",
@@ -173,6 +174,8 @@ export interface BrowserStatusResult {
   contextActive: boolean;
   pageAvailable: boolean;
   revision: number;
+  capturedApplicationViewStatus: "none" | "current" | "stale" | "uncertain";
+  capturedApplicationViewId: string | null;
 }
 
 export interface BrowserLaunchResult {
@@ -230,8 +233,8 @@ export type AutomationCommandResult =
   | BrowserLaunchResult
   | BrowserCloseResult
   | PageInspectionSnapshot
-  | ApplicationPageModelV1
-  | FillPlanV1;
+  | ApplicationPageModelV2
+  | FillPlanV2;
 
 export interface AutomationSuccessResponse {
   protocolVersion: typeof AUTOMATION_PROTOCOL_VERSION;
@@ -327,6 +330,7 @@ const AUTOMATION_ERROR_CODES: readonly AutomationErrorCode[] = [
   "MODEL_LIMIT_EXCEEDED",
   "UNSUPPORTED_MODEL_VERSION",
   "STALE_PAGE_INSTANCE",
+  "STALE_APPLICATION_VIEW",
   "STALE_SNAPSHOT",
   "TARGET_NOT_FOUND",
   "TARGET_ASSOCIATION_INVALID",
@@ -438,15 +442,15 @@ export function validateAutomationCommand(
     if (
       isRecord(value.payload) &&
       "fillPlanVersion" in value.payload &&
-      value.payload.fillPlanVersion !== 1
+      value.payload.fillPlanVersion !== 2
     ) {
       return validationError(
         commandId,
         "UNSUPPORTED_FILL_PLAN_VERSION",
-        "Fill-plan version 1 is required.",
+        "Fill-plan version 2 is required.",
       );
     }
-    if (!isCreateFillPlanRequestV1(value.payload)) {
+    if (!isCreateFillPlanRequestV2(value.payload)) {
       return validationError(
         commandId,
         "INVALID_COMMAND_PAYLOAD",
@@ -624,11 +628,16 @@ function isSessionCloseResult(value: unknown): value is SessionCloseResult {
 function isBrowserStatusResult(value: unknown): value is BrowserStatusResult {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 4 &&
+    Object.keys(value).length === 6 &&
     isLifecycleState(value.lifecycleState) &&
     typeof value.contextActive === "boolean" &&
     typeof value.pageAvailable === "boolean" &&
-    isRevision(value.revision)
+    isRevision(value.revision) &&
+    ["none", "current", "stale", "uncertain"].includes(
+      value.capturedApplicationViewStatus as string,
+    ) &&
+    (value.capturedApplicationViewId === null ||
+      isBoundedNonEmptyString(value.capturedApplicationViewId, 128))
   );
 }
 
@@ -665,8 +674,8 @@ function isAutomationCommandResult(
     isBrowserLaunchResult(value) ||
     isBrowserCloseResult(value) ||
     (isRecord(value) && isInspectionSnapshot(value)) ||
-    isApplicationPageModelV1(value) ||
-    isFillPlanV1(value)
+    isApplicationPageModelV2(value) ||
+    isFillPlanV2(value)
   );
 }
 
@@ -721,12 +730,12 @@ export function isAutomationResponseForCommand(
       return isRecord(value.result) && isInspectionSnapshot(value.result);
     case "page:get-application-model":
       return (
-        isApplicationPageModelV1(value.result) &&
+        isApplicationPageModelV2(value.result) &&
         value.result.revision === value.revision
       );
     case "page:create-fill-plan":
       return (
-        isFillPlanV1(value.result) &&
+        isFillPlanV2(value.result) &&
         value.result.workerRevision === value.revision
       );
     case "browser:close":

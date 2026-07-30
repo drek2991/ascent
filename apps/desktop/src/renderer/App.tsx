@@ -3,14 +3,14 @@ import {
   APPLICATION_PAGE_MODEL_VERSION,
   AUTOMATION_PROTOCOL_VERSION,
   FILL_PLAN_VERSION,
-  type ApplicationControlV1,
-  type ApplicationPageModelV1,
-  type ApplicationQuestionV1,
-  type ApplicationStructuralConstraintsV1,
+  type ApplicationControlV2,
+  type ApplicationPageModelV2,
+  type ApplicationQuestionV2,
+  type ApplicationStructuralConstraintsV2,
   type AutomationProtocolError,
-  type FillPlanDisposition,
-  type FillPlanV1,
-  type ProposedAnswerV1,
+  type FillPlanDispositionV2,
+  type FillPlanV2,
+  type ProposedAnswerValueV2,
 } from "@ascent/shared";
 import type { ShellState, WorkflowStage } from "./shell";
 import {
@@ -37,7 +37,6 @@ import {
   draftControlCategory,
   getApplicationPageModelPresentation,
   inspectAndCaptureApplicationPageModel,
-  listDraftControls,
   loadShellState,
   refreshApplicationPageModel,
   shortenModelId,
@@ -60,7 +59,6 @@ function ModelIdentifier({
     <code className="model-id">{shorten ? shortenModelId(value) : value}</code>
   );
 }
-
 function Badge({
   children,
   tone = "neutral",
@@ -74,7 +72,6 @@ function Badge({
     </span>
   );
 }
-
 function StageCard({
   stage,
   number,
@@ -114,6 +111,15 @@ function StageCard({
   );
 }
 
+const closedBrowser = {
+  lifecycleState: "closed" as const,
+  contextActive: false,
+  pageAvailable: false,
+  revision: 0,
+  capturedApplicationViewStatus: "none" as const,
+  capturedApplicationViewId: null,
+};
+
 export function SystemStatusHeader({
   shellState,
   pageTitle,
@@ -130,16 +136,10 @@ export function SystemStatusHeader({
     lifecycleState: "ready" as const,
     revision: 0,
   };
-  const browser = shellState?.browser ?? {
-    lifecycleState: "closed" as const,
-    contextActive: false,
-    pageAvailable: false,
-    revision: 0,
-  };
+  const browser = shellState?.browser ?? closedBrowser;
   const workerStatus = describeWorkerStatus(worker.lifecycleState);
   const sessionStatus = describeSessionStatus(session);
   const chromeStatus = describeChromeStatus(browser);
-
   return (
     <section
       className="system-status"
@@ -172,15 +172,7 @@ export function SystemStatusHeader({
   );
 }
 
-function describeExistingAnswer(
-  value: ApplicationQuestionV1["hasExistingAnswer"],
-) {
-  if (value === true) return "Existing answer observed";
-  if (value === "unknown") return "Existing answer unknown";
-  return null;
-}
-
-function describeConstraints(constraints: ApplicationStructuralConstraintsV1) {
+function describeConstraints(constraints: ApplicationStructuralConstraintsV2) {
   return [
     constraints.minLength === null
       ? null
@@ -192,35 +184,37 @@ function describeConstraints(constraints: ApplicationStructuralConstraintsV1) {
     constraints.maxValue === null ? null : `Maximum ${constraints.maxValue}`,
     constraints.step === null ? null : `Step ${constraints.step}`,
     constraints.patternPresent ? "Pattern constraint present" : null,
-  ].filter((description): description is string => description !== null);
+  ].filter((item): item is string => item !== null);
 }
-
-function allQuestions(model: ApplicationPageModelV1) {
-  const questions: ApplicationQuestionV1[] = [];
-  for (const frame of model.frames) questions.push(...frame.ungroupedQuestions);
-  for (const form of model.forms) {
-    for (const section of form.sections) questions.push(...section.questions);
-  }
-  return questions;
+function requirementLabel(question: ApplicationQuestionV2) {
+  return question.requirementState === "required"
+    ? "Required"
+    : question.requirementState === "optional"
+      ? "Optional"
+      : "Requirement Unspecified";
 }
-
+function policyLabel(question: ApplicationQuestionV2) {
+  return question.answerPolicy.policy
+    .split("-")
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join(" ");
+}
 function QuestionState({
   question,
   control,
 }: {
-  question: ApplicationQuestionV1;
-  control: ApplicationControlV1;
+  question: ApplicationQuestionV2;
+  control: ApplicationControlV2;
 }) {
   const category = draftControlCategory({ question, control });
-  if (category === "password") {
+  if (category === "password")
     return (
       <div className="field-callout manual-callout">
         <strong>Manual entry required in Chrome.</strong>
         <span>Ascent does not accept passwords.</span>
       </div>
     );
-  }
-  if (category === "manual-only") {
+  if (category === "manual-only")
     return (
       <div className="field-callout manual-callout">
         <strong>Manual completion</strong>
@@ -230,22 +224,38 @@ function QuestionState({
         </span>
       </div>
     );
-  }
-  if (category === "prohibited") {
+  if (category === "prohibited")
     return (
       <div className="field-callout prohibited-callout">
         <strong>Unavailable to Ascent</strong>
         <span>This field cannot be planned or filled.</span>
       </div>
     );
-  }
   return <Badge tone="positive">Editable</Badge>;
+}
+
+function Wording({
+  value,
+}: {
+  value: { text: string; truncated: boolean; originalLength: number };
+}) {
+  return (
+    <>
+      {value.text}
+      {value.truncated && (
+        <span className="warning-text">
+          {" "}
+          — Incomplete wording ({value.originalLength} characters originally)
+        </span>
+      )}
+    </>
+  );
 }
 
 function TechnicalQuestionDetails({
   question,
 }: {
-  question: ApplicationQuestionV1;
+  question: ApplicationQuestionV2;
 }) {
   return (
     <details className="nested-details">
@@ -259,51 +269,47 @@ function TechnicalQuestionDetails({
         </div>
         <div>
           <dt>Document order</dt>
-          <dd>{question.order}</dd>
+          <dd>{question.documentOrder}</dd>
+        </div>
+        <div>
+          <dt>Composition</dt>
+          <dd>{question.composition}</dd>
+        </div>
+        <div>
+          <dt>Requirement evidence</dt>
+          <dd>
+            {question.requirementEvidence
+              .map((item) => item.ruleId)
+              .join(" · ") || "None observed"}
+          </dd>
+        </div>
+        <div>
+          <dt>Answer policy</dt>
+          <dd>
+            {question.answerPolicy.policy} ·{" "}
+            {question.answerPolicy.evidence
+              .map((item) => item.ruleId)
+              .join(" · ") || "no fixed evidence"}
+          </dd>
         </div>
         <div>
           <dt>Validation state</dt>
           <dd>{question.validationState}</dd>
         </div>
-        <div>
-          <dt>Question state</dt>
-          <dd>
-            {question.required ? "Required" : "Optional"} ·{" "}
-            {question.disabled ? "disabled" : "enabled"} ·{" "}
-            {question.readOnly ? "read-only" : "editable"} · existing answer{" "}
-            {String(question.hasExistingAnswer)}
-            {question.truncated ? " · metadata truncated" : ""}
-          </dd>
-        </div>
-        <div>
-          <dt>Question constraints</dt>
-          <dd>
-            {describeConstraints(question.constraints).join(" · ") ||
-              "None observed"}
-          </dd>
-        </div>
         {question.controls.map((control) => (
           <div key={control.controlId}>
             <dt>
-              {control.accessibleName ||
+              {control.accessibleName.text ||
                 describeControlType(control.controlType)}
             </dt>
             <dd>
               <ModelIdentifier value={control.controlId} /> · order{" "}
-              {control.order} · {control.required ? "required" : "optional"} ·{" "}
-              {control.disabled ? "disabled" : "enabled"} ·{" "}
-              {control.readOnly ? "read-only" : "editable"} ·{" "}
-              {control.multiple ? "multiple" : "single"} · existing answer{" "}
-              {String(control.hasExistingAnswer)}
-              {control.nativeType ? ` · native ${control.nativeType}` : ""}
-              {control.autocomplete
-                ? ` · autocomplete ${control.autocomplete}`
-                : ""}
-              {control.truncated ? " · options truncated" : ""}
-              {` · constraints ${describeConstraints(control.constraints).join(" · ") || "none observed"}`}
-              {control.options.length > 0
-                ? ` · options ${control.options.map((option) => `${option.label || "Unnamed option"} (order ${option.order}${option.disabled ? ", disabled" : ""}, ID ${option.id})`).join("; ")}`
-                : ""}
+              {control.order} · {control.semanticPart ?? "no semantic part"} ·{" "}
+              {control.interactionMode} · {control.requirementState} · existing
+              answer {String(control.hasExistingAnswer)} · cardinality{" "}
+              {control.choiceCardinality ?? "not applicable"} · constraints{" "}
+              {describeConstraints(control.constraints).join(" · ") ||
+                "none observed"}
             </dd>
           </div>
         ))}
@@ -317,80 +323,113 @@ export function QuestionCards({
   drafts,
   onChange,
 }: {
-  model: ApplicationPageModelV1;
-  drafts: ReadonlyMap<string, ProposedAnswerV1>;
-  onChange: (answer: ProposedAnswerV1 | null, controlId: string) => void;
+  model: ApplicationPageModelV2;
+  drafts: ReadonlyMap<string, ProposedAnswerValueV2>;
+  onChange: (answer: ProposedAnswerValueV2 | null, controlId: string) => void;
 }) {
-  const questions = allQuestions(model);
-  const bindings = listDraftControls(model);
-  const bindingByControl = new Map(
-    bindings.map((binding) => [binding.control.controlId, binding]),
-  );
-
-  if (questions.length === 0) {
+  if (model.questions.length === 0)
     return (
       <p className="empty-state">
-        No modeled questions are available on the currently captured page.
+        No modeled questions are available on the currently captured view.
       </p>
     );
-  }
-
+  const sectionById = new Map(
+    model.sections.map((section) => [section.sectionId, section]),
+  );
+  const recordById = new Map(
+    model.repeatableRecords.map((record) => [record.recordId, record]),
+  );
   return (
     <div className="question-cards">
-      {questions.map((question) => {
-        const relevantExistingAnswer = describeExistingAnswer(
-          question.hasExistingAnswer,
-        );
-        const constraints = describeConstraints(question.constraints);
-        return (
+      {[...model.questions]
+        .sort((a, b) => a.documentOrder - b.documentOrder)
+        .map((question) => (
           <article className="question-card" key={question.questionId}>
             <header className="question-heading">
               <div>
-                <h3>{question.label || "Unlabelled question"}</h3>
-                {question.description && <p>{question.description}</p>}
+                {question.sectionId && (
+                  <p className="eyebrow">
+                    {sectionById.get(question.sectionId)?.title.text ||
+                      "Section"}
+                    {question.recordId
+                      ? ` · ${recordById.get(question.recordId)?.label.text || "Record"}`
+                      : ""}
+                  </p>
+                )}
+                <h3>
+                  <Wording value={question.label} />
+                </h3>
+                {question.description && (
+                  <p>
+                    <Wording value={question.description} />
+                  </p>
+                )}
               </div>
-              <Badge tone={question.required ? "warning" : "neutral"}>
-                {question.required ? "Required" : "Optional"}
-              </Badge>
+              <div className="badge-stack">
+                <Badge
+                  tone={
+                    question.requirementState === "required"
+                      ? "warning"
+                      : "neutral"
+                  }
+                >
+                  {requirementLabel(question)}
+                </Badge>
+                <Badge>{policyLabel(question)}</Badge>
+                {question.composition === "composite" && (
+                  <Badge>Composite</Badge>
+                )}
+              </div>
             </header>
-
             {question.controls.map((control) => {
-              const binding = bindingByControl.get(control.controlId)!;
-              const category = draftControlCategory(binding);
+              const category = draftControlCategory({ question, control });
               const draft = drafts.get(control.controlId);
-              const label =
-                question.label ||
-                control.accessibleName ||
-                "Unlabelled question";
-              const update = (answer: ProposedAnswerV1["answer"] | null) =>
-                onChange(
-                  answer
-                    ? {
-                        questionId: question.questionId,
-                        controlId: control.controlId,
-                        answer,
-                      }
-                    : null,
-                  control.controlId,
-                );
-
+              const label = control.semanticPart
+                ? control.semanticPart.replaceAll("-", " ")
+                : control.accessibleName.text || question.label.text;
+              const update = (answer: ProposedAnswerValueV2 | null) =>
+                onChange(answer, control.controlId);
+              const multiple = control.choiceCardinality === "multiple";
               return (
                 <div className="question-control" key={control.controlId}>
                   <div className="control-meta">
-                    <span>{describeControlType(control.controlType)}</span>
+                    <span>
+                      {label} · {describeControlType(control.controlType)}
+                    </span>
                     <QuestionState question={question} control={control} />
                   </div>
-
+                  {control.choiceCardinality && (
+                    <p className="section-note">
+                      {control.choiceCardinality === "single"
+                        ? "Single choice"
+                        : control.choiceCardinality === "multiple"
+                          ? "Multiple choice"
+                          : "Cardinality unknown"}
+                    </p>
+                  )}
+                  {control.controlType === "file" && control.fileUpload && (
+                    <div className="field-callout manual-callout">
+                      <strong>Manual file upload</strong>
+                      <span>
+                        Accepted:{" "}
+                        {control.fileUpload.acceptedTypes.join(", ") ||
+                          "not specified"}{" "}
+                        ·{" "}
+                        {control.fileUpload.multiple
+                          ? "multiple files"
+                          : "single file"}{" "}
+                        · existing file {control.fileUpload.existingFileState}
+                      </span>
+                    </div>
+                  )}
                   {category === "supported" &&
                     control.controlType === "checkbox" &&
-                    !control.multiple && (
+                    control.options.length === 0 && (
                       <label className="draft-field checkbox-field">
                         <input
                           type="checkbox"
                           checked={
-                            draft?.answer.type === "boolean"
-                              ? draft.answer.value
-                              : false
+                            draft?.type === "boolean" ? draft.value : false
                           }
                           onChange={(event) =>
                             update({
@@ -402,73 +441,67 @@ export function QuestionCards({
                         <span>Proposed answer for {label}</span>
                       </label>
                     )}
-
-                  {category === "supported" &&
-                    control.options.length > 0 &&
-                    (() => {
-                      const multiple =
-                        control.multiple ||
-                        control.controlType === "checkbox-group";
-                      const selected =
-                        draft?.answer.type === "single-option"
-                          ? [draft.answer.optionId]
-                          : draft?.answer.type === "multi-option"
-                            ? draft.answer.optionIds
-                            : [];
-                      return (
-                        <label className="draft-field">
-                          <span>Proposed answer</span>
-                          <select
-                            multiple={multiple}
-                            value={selected}
-                            onChange={(event) => {
-                              const optionIds = Array.from(
-                                event.target.selectedOptions,
-                                (option) => option.value,
-                              );
-                              if (optionIds.length === 0) update(null);
-                              else if (multiple)
-                                update({ type: "multi-option", optionIds });
-                              else
-                                update({
-                                  type: "single-option",
-                                  optionId: optionIds[0]!,
-                                });
-                            }}
+                  {category === "supported" && control.options.length > 0 && (
+                    <label className="draft-field">
+                      <span>Proposed answer</span>
+                      <select
+                        multiple={multiple}
+                        value={
+                          draft?.type === "single-option"
+                            ? [draft.optionId]
+                            : draft?.type === "multi-option"
+                              ? draft.optionIds
+                              : []
+                        }
+                        onChange={(event) => {
+                          const ids = Array.from(
+                            event.target.selectedOptions,
+                            (option) => option.value,
+                          );
+                          if (ids.length === 0) update(null);
+                          else
+                            update(
+                              multiple
+                                ? { type: "multi-option", optionIds: ids }
+                                : { type: "single-option", optionId: ids[0]! },
+                            );
+                        }}
+                      >
+                        {!multiple && (
+                          <option value="">Select an option</option>
+                        )}
+                        {control.options.map((option) => (
+                          <option
+                            key={option.optionId}
+                            value={option.optionId}
+                            disabled={option.disabled}
                           >
-                            {!multiple && (
-                              <option value="">Select an option</option>
-                            )}
-                            {control.options.map((option) => (
-                              <option
-                                key={option.id}
-                                value={option.id}
-                                disabled={option.disabled}
-                              >
-                                {option.label || "Unnamed option"}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      );
-                    })()}
-
+                            {option.label.text || "Unnamed option"}
+                            {option.label.truncated
+                              ? " — incomplete wording"
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   {category === "supported" &&
                     control.controlType !== "checkbox" &&
                     control.options.length === 0 &&
                     (() => {
-                      const value =
-                        draft?.answer.type === "text" ? draft.answer.value : "";
-                      const textType =
-                        control.controlType === "email" ||
-                        control.controlType === "url" ||
-                        control.controlType === "date" ||
-                        control.controlType === "month" ||
-                        control.controlType === "time" ||
-                        control.controlType === "number"
-                          ? control.controlType
-                          : control.controlType === "telephone"
-                            ? "tel"
+                      const value = draft?.type === "text" ? draft.value : "";
+                      const type =
+                        control.controlType === "telephone"
+                          ? "tel"
+                          : [
+                                "email",
+                                "url",
+                                "date",
+                                "month",
+                                "time",
+                                "number",
+                              ].includes(control.controlType)
+                            ? control.controlType
                             : "text";
                       return (
                         <label className="draft-field">
@@ -489,7 +522,7 @@ export function QuestionCards({
                             />
                           ) : (
                             <input
-                              type={textType}
+                              type={type}
                               value={value}
                               maxLength={Math.min(
                                 control.constraints.maxLength ?? 5_000,
@@ -511,35 +544,28 @@ export function QuestionCards({
                 </div>
               );
             })}
-
-            {(relevantExistingAnswer ||
-              constraints.length > 0 ||
-              question.validationMessages.length > 0 ||
-              question.truncated) && (
+            {(question.truncated || question.validationMessages.length > 0) && (
               <div className="question-warnings">
-                {relevantExistingAnswer && <p>{relevantExistingAnswer}</p>}
-                {constraints.map((constraint) => (
-                  <p key={constraint}>{constraint}</p>
-                ))}
-                {question.truncated && <p>Question metadata was truncated.</p>}
+                {question.truncated && (
+                  <p>Incomplete wording or structure requires review.</p>
+                )}
                 {question.validationMessages.map((message) => (
                   <p key={message.messageId} data-severity={message.severity}>
-                    {message.severity}: {message.text}
+                    {message.severity}: {message.text.text}
+                    {message.text.truncated ? " — incomplete wording" : ""}
                   </p>
                 ))}
               </div>
             )}
             <TechnicalQuestionDetails question={question} />
           </article>
-        );
-      })}
+        ))}
     </div>
   );
 }
 
-function ModelTechnicalDetails({ model }: { model: ApplicationPageModelV1 }) {
+function ModelTechnicalDetails({ model }: { model: ApplicationPageModelV2 }) {
   const counts = countApplicationPageModel(model);
-  const omitted = model.truncation.omitted;
   return (
     <div className="disclosure-stack">
       <details className="disclosure">
@@ -554,12 +580,14 @@ function ModelTechnicalDetails({ model }: { model: ApplicationPageModelV1 }) {
             <dd>{model.finalUrl}</dd>
           </div>
           <div>
-            <dt>ATS evidence</dt>
+            <dt>Application-view ID</dt>
             <dd>
-              {model.atsEvidence.length
-                ? model.atsEvidence.join(" · ")
-                : "None observed"}
+              <ModelIdentifier value={model.applicationViewId} />
             </dd>
+          </div>
+          <div>
+            <dt>Identity reliability</dt>
+            <dd>{model.identityReliability}</dd>
           </div>
           <div>
             <dt>Snapshot</dt>
@@ -574,60 +602,91 @@ function ModelTechnicalDetails({ model }: { model: ApplicationPageModelV1 }) {
             </dd>
           </div>
           <div>
-            <dt>Captured</dt>
-            <dd>{new Date(model.capturedAt).toLocaleString()}</dd>
+            <dt>Purpose evidence</dt>
+            <dd>
+              {model.pagePurposeEvidence
+                .map((item) => item.ruleId)
+                .join(" · ") || "None observed"}
+            </dd>
           </div>
           <div>
-            <dt>Stabilization</dt>
-            <dd>{model.stabilizationStatus}</dd>
+            <dt>ATS evidence</dt>
+            <dd>{model.atsEvidence.join(" · ") || "None observed"}</dd>
           </div>
           <div>
             <dt>Truncation</dt>
             <dd>
               {model.truncation.truncated
-                ? model.truncation.reasons.join(", ")
+                ? model.truncation.reasons
+                    .map(
+                      (reason) =>
+                        `${reason} (+${model.truncation.omitted[reason]} omitted)`,
+                    )
+                    .join(" · ")
                 : "Not truncated"}
             </dd>
           </div>
-          {Object.entries(counts).map(([collection, count]) => (
-            <div key={collection}>
-              <dt>{collection}</dt>
-              <dd>
-                {count}
-                {collection !== "requiredQuestions" &&
-                omitted[collection as keyof typeof omitted] > 0
-                  ? ` (+${omitted[collection as keyof typeof omitted]} omitted)`
-                  : ""}
-              </dd>
-            </div>
-          ))}
-          {model.forms.map((form) => (
-            <div key={form.formId}>
-              <dt>{form.accessibleName || "Unnamed form"}</dt>
-              <dd>
-                Form <ModelIdentifier value={form.formId} /> · frame{" "}
-                <ModelIdentifier value={form.frameId} /> · order {form.order} ·{" "}
-                {form.visibleQuestionCount} visible questions ·{" "}
-                {form.visibleControlCount} visible controls
-                {form.truncated ? " · metadata truncated" : ""}
-                {form.sections.map((section) => (
-                  <span key={section.sectionId}>
-                    {" "}
-                    · Section {section.title || "Untitled"}{" "}
-                    <ModelIdentifier value={section.sectionId} /> · order{" "}
-                    {section.order}
-                    {section.description
-                      ? ` · description ${section.description}`
-                      : ""}
-                    {section.truncated ? " · metadata truncated" : ""}
-                  </span>
-                ))}
-              </dd>
+          {Object.entries(counts).map(([key, value]) => (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>{value}</dd>
             </div>
           ))}
         </dl>
       </details>
-
+      <details className="disclosure">
+        <summary>Semantic structure</summary>
+        <ul className="technical-cards">
+          {model.sections.map((section) => (
+            <li key={section.sectionId}>
+              <strong>
+                <Wording value={section.title} />
+              </strong>
+              <span>
+                {section.questionIds.length} questions ·{" "}
+                {section.collectionIds.length} repeatable collections
+              </span>
+            </li>
+          ))}
+          {model.repeatableCollections.map((collection) => (
+            <li key={collection.collectionId}>
+              <strong>
+                <Wording value={collection.label} />
+              </strong>
+              <span>
+                {collection.recordIds.length} records · Add Another{" "}
+                {collection.addActionId ? "linked" : "not linked"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <details className="disclosure">
+        <summary>Observed actions ({model.actions.length})</summary>
+        <p className="disclosure-note">
+          Metadata only. These ATS actions cannot be activated here.
+        </p>
+        <ul className="technical-cards">
+          {model.actions.map((action) => (
+            <li
+              key={action.actionId}
+              className={action.dangerous ? "dangerous-action" : undefined}
+            >
+              <strong>
+                <Wording value={action.label} />
+              </strong>
+              <span>
+                {action.actionKind} · {action.disabled ? "disabled" : "enabled"}
+              </span>
+              {action.dangerous && (
+                <span className="warning-text">
+                  Warning: Submit boundary. Read-only metadata; not clickable.
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
       <details className="disclosure">
         <summary>Frame summaries ({model.frames.length})</summary>
         <ul className="technical-cards">
@@ -636,100 +695,28 @@ function ModelTechnicalDetails({ model }: { model: ApplicationPageModelV1 }) {
               key={frame.frameId}
               data-warning={frame.warning ? true : undefined}
             >
-              <strong>{frame.title || "Untitled frame"}</strong>
+              <strong>
+                <Wording value={frame.title} />
+              </strong>
               <span>
                 {frame.mainFrame ? "Main" : "Child"} frame ·{" "}
                 {frame.sameOrigin ? "same origin" : "cross origin"} ·{" "}
                 {frame.inspected ? "inspected" : "not inspected"}
               </span>
-              {frame.url && <span>{frame.url}</span>}
-              {frame.warning && <span>{frame.warning}</span>}
-              <ModelIdentifier value={frame.frameId} />
+              {frame.warning && (
+                <span>
+                  <Wording value={frame.warning} />
+                </span>
+              )}
             </li>
           ))}
         </ul>
-      </details>
-
-      <details className="disclosure">
-        <summary>Raw observed actions ({model.actions.length})</summary>
-        <p className="disclosure-note">
-          Metadata only. These ATS actions cannot be activated here.
-        </p>
-        {model.actions.length === 0 ? (
-          <p className="empty-state compact">No actions observed.</p>
-        ) : (
-          <ul className="technical-cards">
-            {model.actions.map((action) => (
-              <li
-                className={action.dangerous ? "dangerous-action" : undefined}
-                key={action.actionId}
-              >
-                <strong>{action.label || "Unnamed action"}</strong>
-                <span>
-                  {action.actionType} · order {action.order} ·{" "}
-                  {action.disabled ? "disabled" : "enabled"}
-                </span>
-                {action.dangerous && (
-                  <span className="warning-text">
-                    Warning: Submit boundary. Read-only metadata; not clickable.
-                  </span>
-                )}
-                <span>
-                  Action <ModelIdentifier value={action.actionId} /> · frame{" "}
-                  <ModelIdentifier value={action.frameId} />
-                  {action.formId && (
-                    <>
-                      {" "}
-                      · form <ModelIdentifier value={action.formId} />
-                    </>
-                  )}
-                  {action.sectionId && (
-                    <>
-                      {" "}
-                      · section <ModelIdentifier value={action.sectionId} />
-                    </>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </details>
-
-      <details className="disclosure">
-        <summary>Observed messages ({model.messages.length})</summary>
-        {model.messages.length === 0 ? (
-          <p className="empty-state compact">
-            No status or validation messages observed.
-          </p>
-        ) : (
-          <ul className="technical-cards">
-            {model.messages.map((message) => (
-              <li
-                key={message.messageId}
-                data-warning={
-                  message.severity === "warning" ||
-                  message.severity === "error" ||
-                  undefined
-                }
-              >
-                <strong>{message.severity}</strong>
-                <span>{message.text}</span>
-                <span>
-                  Message <ModelIdentifier value={message.messageId} /> · frame{" "}
-                  <ModelIdentifier value={message.frameId} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </details>
     </div>
   );
 }
 
-export function PageSummary({ model }: { model: ApplicationPageModelV1 }) {
-  const counts = countApplicationPageModel(model);
+export function PageSummary({ model }: { model: ApplicationPageModelV2 }) {
   const notices = getApplicationPageModelPresentation(
     model.stabilizationStatus,
     model.truncation.truncated,
@@ -738,35 +725,72 @@ export function PageSummary({ model }: { model: ApplicationPageModelV1 }) {
     <section className="page-model" aria-labelledby="page-summary-heading">
       <div className="summary-heading">
         <div>
-          <p className="eyebrow">Current-page capture</p>
-          <h3 id="page-summary-heading">{model.title || "Untitled page"}</h3>
+          <p className="eyebrow">
+            {model.truncation.truncated
+              ? "Partial current-view capture"
+              : "Current-view capture"}
+          </p>
+          <h3 id="page-summary-heading">
+            <Wording value={model.title} />
+          </h3>
         </div>
         <Badge
-          tone={model.stabilizationStatus === "stable" ? "positive" : "warning"}
+          tone={
+            model.identityReliability === "reliable" &&
+            model.stabilizationStatus === "stable"
+              ? "positive"
+              : "warning"
+          }
         >
           {describeCaptureStatus(model.stabilizationStatus)}
         </Badge>
       </div>
-      <dl className="metric-grid" aria-label="Current-page summary">
+      {(model.pagePurpose === "review" ||
+        model.pagePurpose === "review-submit-boundary" ||
+        model.actions.some((action) => action.dangerous)) && (
+        <p className="dry-run-notice">
+          <strong>Review required.</strong> This view contains Review or
+          Submit-boundary evidence. No application completeness, approval, or
+          submission readiness is implied.
+        </p>
+      )}
+      <dl className="metric-grid" aria-label="Current-view summary">
         <div>
           <dt>Probable ATS</dt>
           <dd>{model.probableAts}</dd>
         </div>
         <div>
+          <dt>Page purpose</dt>
+          <dd>{model.pagePurpose}</dd>
+        </div>
+        <div>
+          <dt>View identity</dt>
+          <dd>
+            <ModelIdentifier value={model.applicationViewId} shorten />
+          </dd>
+        </div>
+        <div>
+          <dt>Sections</dt>
+          <dd>{model.summary.sections}</dd>
+        </div>
+        <div>
+          <dt>Collections / records</dt>
+          <dd>
+            {model.summary.repeatableCollections} /{" "}
+            {model.summary.repeatableRecords}
+          </dd>
+        </div>
+        <div>
           <dt>Questions</dt>
-          <dd>{counts.questions}</dd>
+          <dd>{model.summary.questions}</dd>
         </div>
         <div>
-          <dt>Controls</dt>
-          <dd>{counts.controls}</dd>
-        </div>
-        <div>
-          <dt>Actions</dt>
-          <dd>{counts.actions}</dd>
-        </div>
-        <div>
-          <dt>Required questions</dt>
-          <dd>{counts.requiredQuestions}</dd>
+          <dt>Required / optional / unspecified</dt>
+          <dd>
+            {model.summary.requiredQuestions} /{" "}
+            {model.summary.optionalQuestions} /{" "}
+            {model.summary.unspecifiedQuestions}
+          </dd>
         </div>
         <div>
           <dt>Snapshot</dt>
@@ -795,16 +819,17 @@ export function PageSummary({ model }: { model: ApplicationPageModelV1 }) {
   );
 }
 
-const PLAN_GROUPS: Array<{ disposition: FillPlanDisposition; title: string }> =
-  [
-    { disposition: "ready", title: "Ready" },
-    { disposition: "needs-review", title: "Needs Review" },
-    { disposition: "manual-only", title: "Manual Completion" },
-    { disposition: "prohibited", title: "Prohibited" },
-    { disposition: "invalid", title: "Invalid" },
-  ];
-
-export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
+const PLAN_GROUPS: Array<{
+  disposition: FillPlanDispositionV2;
+  title: string;
+}> = [
+  { disposition: "ready", title: "Ready" },
+  { disposition: "needs-review", title: "Needs Review" },
+  { disposition: "manual-only", title: "Manual Completion" },
+  { disposition: "prohibited", title: "Prohibited" },
+  { disposition: "invalid", title: "Invalid" },
+];
+export function FillPlanReview({ plan }: { plan: FillPlanV2 }) {
   const counts = [
     ["Ready", plan.counts.ready],
     ["Needs Review", plan.counts["needs-review"]],
@@ -813,13 +838,12 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
     ["Invalid", plan.counts.invalid],
     ["Missing Required", plan.missingRequired.length],
   ] as const;
-
   return (
     <section className="fill-plan" aria-labelledby="fill-plan-heading">
       <div className="summary-heading">
         <div>
-          <p className="eyebrow">Current-page plan status</p>
-          <h3 id="fill-plan-heading">Current-page fill plan</h3>
+          <p className="eyebrow">Current-view plan status</p>
+          <h3 id="fill-plan-heading">Current-view fill plan</h3>
         </div>
         <Badge
           tone={
@@ -835,7 +859,12 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
       </div>
       <p className="scope-notice">{CURRENT_PAGE_SCOPE_NOTICE}</p>
       <p className="dry-run-notice">{DRY_RUN_NOTICE}</p>
-      <dl className="plan-counts" aria-label="Current-page plan counts">
+      {plan.viewReviewReasons.length > 0 && (
+        <p className="dry-run-notice">
+          <strong>Review required:</strong> {plan.viewReviewReasons.join(" · ")}
+        </p>
+      )}
+      <dl className="plan-counts" aria-label="Current-view plan counts">
         {counts.map(([label, count]) => (
           <div key={label}>
             <dt>{label}</dt>
@@ -843,12 +872,11 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
           </div>
         ))}
       </dl>
-
       {PLAN_GROUPS.map(({ disposition, title }) => {
         const entries = plan.entries.filter(
           (entry) => entry.disposition === disposition,
         );
-        if (entries.length === 0) return null;
+        if (!entries.length) return null;
         return (
           <section
             className="plan-group"
@@ -866,37 +894,36 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
                     <strong>
                       {entry.questionLabel || "Unlabelled question"}
                     </strong>
-                    <Badge tone={entry.required ? "warning" : "neutral"}>
-                      {entry.required ? "Required" : "Optional"}
+                    <Badge
+                      tone={
+                        entry.requirementState === "required"
+                          ? "warning"
+                          : "neutral"
+                      }
+                    >
+                      {entry.requirementState === "unspecified"
+                        ? "Requirement Unspecified"
+                        : entry.requirementState}
                     </Badge>
                   </div>
-                  <dl className="plan-entry-details">
-                    <div>
-                      <dt>Proposed answer</dt>
-                      <dd>
-                        {entry.review.text === null
-                          ? "No review value available"
-                          : `${entry.review.text}${entry.review.truncated ? "…" : ""}`}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Disposition</dt>
-                      <dd>{title}</dd>
-                    </div>
-                    <div>
-                      <dt>Reason</dt>
-                      <dd>
-                        {entry.reasonCodes
-                          .map(describeFillPlanReason)
-                          .join(" · ")}
-                      </dd>
-                    </div>
-                  </dl>
+                  <p>
+                    {entry.reasonCodes.map(describeFillPlanReason).join(" · ")}
+                  </p>
+                  <ul>
+                    {entry.controls.map((control) => (
+                      <li key={control.controlId}>
+                        {control.semanticPart ??
+                          describeControlType(control.controlType)}
+                        : {control.review.text ?? "No review value available"}
+                        {control.review.truncated ? "…" : ""}
+                      </li>
+                    ))}
+                  </ul>
                   <details className="nested-details">
                     <summary>Entry technical details</summary>
                     <p>
-                      <ModelIdentifier value={entry.planEntryId} /> ·{" "}
-                      {entry.controlKind} · {entry.reasonCodes.join(", ")}
+                      <ModelIdentifier value={entry.planEntryId} /> · policy{" "}
+                      {entry.answerPolicy} · {entry.reasonCodes.join(", ")}
                     </p>
                   </details>
                 </li>
@@ -905,7 +932,6 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
           </section>
         );
       })}
-
       {plan.missingRequired.length > 0 && (
         <section className="plan-group" aria-labelledby="plan-missing-required">
           <div className="plan-group-heading">
@@ -914,7 +940,7 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
           </div>
           <ul className="plan-entry-list">
             {plan.missingRequired.map((entry) => (
-              <li key={`${entry.questionId}-${entry.controlId}`}>
+              <li key={entry.questionId}>
                 <div className="plan-entry-heading">
                   <strong>
                     {entry.questionLabel || "Unlabelled required question"}
@@ -922,25 +948,21 @@ export function FillPlanReview({ plan }: { plan: FillPlanV1 }) {
                   <Badge tone="warning">Required</Badge>
                 </div>
                 <p>{describeMissingRequiredReason(entry.reason)}</p>
+                <p>
+                  Unresolved controls:{" "}
+                  {entry.unresolvedControlIds.map(shortenModelId).join(", ")}
+                </p>
               </li>
             ))}
           </ul>
         </section>
       )}
-
       {(plan.warnings.length > 0 || plan.truncation.truncated) && (
         <details className="disclosure model-warning">
           <summary>Plan warnings and technical limits</summary>
           {plan.warnings.map((warning) => (
             <p key={warning}>{warning}</p>
           ))}
-          {plan.truncation.truncated && (
-            <p>
-              Plan output was truncated: {plan.truncation.omittedPlanEntries}{" "}
-              entries, {plan.truncation.omittedMissingRequired} missing-required
-              records, and {plan.truncation.omittedWarnings} warnings omitted.
-            </p>
-          )}
         </details>
       )}
     </section>
@@ -990,26 +1012,31 @@ export function App() {
   const [operationalError, setOperationalError] = useState<string | null>(null);
   const [applicationUrl, setApplicationUrl] = useState("");
   const [applicationModel, setApplicationModel] =
-    useState<ApplicationPageModelV1 | null>(null);
-  const [drafts, setDrafts] = useState<Map<string, ProposedAnswerV1>>(
+    useState<ApplicationPageModelV2 | null>(null);
+  const [drafts, setDrafts] = useState<Map<string, ProposedAnswerValueV2>>(
     new Map(),
   );
-  const [fillPlan, setFillPlan] = useState<FillPlanV1 | null>(null);
+  const [fillPlan, setFillPlan] = useState<FillPlanV2 | null>(null);
   const shellStateRef = useRef<ShellState | null>(null);
-
+  const applicationModelRef = useRef<ApplicationPageModelV2 | null>(null);
   const clearDraftsAndPlan = () => {
     setDrafts(new Map());
     setFillPlan(null);
   };
   const clearApplicationModel = () => {
+    applicationModelRef.current = null;
     setApplicationModel(null);
     clearDraftsAndPlan();
   };
-  const replaceApplicationModel = (model: ApplicationPageModelV1) => {
+  const replaceApplicationModel = (model: ApplicationPageModelV2) => {
     clearDraftsAndPlan();
+    applicationModelRef.current = model;
     setApplicationModel(model);
   };
-  const updateDraft = (answer: ProposedAnswerV1 | null, controlId: string) => {
+  const updateDraft = (
+    answer: ProposedAnswerValueV2 | null,
+    controlId: string,
+  ) => {
     setFillPlan(null);
     setDrafts((current) => {
       const next = new Map(current);
@@ -1018,20 +1045,21 @@ export function App() {
       return next;
     });
   };
-
   const refresh = useCallback(async () => {
     const state = await loadShellState(window.ascent);
-    if (shouldClearApplicationPageModel(shellStateRef.current, state)) {
-      setApplicationModel(null);
-      setDrafts(new Map());
-      setFillPlan(null);
-    }
+    if (
+      shouldClearApplicationPageModel(
+        shellStateRef.current,
+        state,
+        applicationModelRef.current,
+      )
+    )
+      clearApplicationModel();
     shellStateRef.current = state;
     setShellState(state);
     setConnectionFailed(false);
     return state;
   }, []);
-
   useEffect(() => {
     let active = true;
     refresh().catch(() => {
@@ -1041,20 +1069,18 @@ export function App() {
       active = false;
     };
   }, [refresh]);
-
   useEffect(() => {
     if (!applicationModel) return;
-    const timer = window.setInterval(() => {
-      void refresh().catch(() => {
-        setConnectionFailed(true);
-        setApplicationModel(null);
-        setDrafts(new Map());
-        setFillPlan(null);
-      });
-    }, 2_000);
+    const timer = window.setInterval(
+      () =>
+        void refresh().catch(() => {
+          setConnectionFailed(true);
+          clearApplicationModel();
+        }),
+      2_000,
+    );
     return () => window.clearInterval(timer);
   }, [applicationModel, refresh]);
-
   const runAction = async <T,>(
     action: () => Promise<
       { ok: true; value: T } | { ok: false; error: AutomationProtocolError }
@@ -1075,19 +1101,13 @@ export function App() {
       setActionPending(false);
     }
   };
-
   const workerState = shellState?.worker.lifecycleState ?? "stopped";
   const session = shellState?.session ?? {
     active: false,
     lifecycleState: "ready" as const,
     revision: 0,
   };
-  const browser = shellState?.browser ?? {
-    lifecycleState: "closed" as const,
-    contextActive: false,
-    pageAvailable: false,
-    revision: 0,
-  };
+  const browser = shellState?.browser ?? closedBrowser;
   const currentStage = currentWorkflowStage(
     shellState,
     applicationModel !== null,
@@ -1102,7 +1122,6 @@ export function App() {
     browser,
     applicationUrl,
   );
-
   return (
     <main className="shell">
       <div className="shell-layout">
@@ -1111,7 +1130,7 @@ export function App() {
             <p className="eyebrow">Auto-Applier development interface</p>
             <h1>{shellState?.metadata.name ?? "Ascent"}</h1>
             <p className="scope">
-              Inspect and plan the currently captured application page.
+              Inspect and plan the currently captured application view.
             </p>
           </div>
           <Badge
@@ -1130,12 +1149,10 @@ export function App() {
                 : "Checking main process"}
           </Badge>
         </header>
-
         <SystemStatusHeader
           shellState={shellState}
-          pageTitle={applicationModel?.title || undefined}
+          pageTitle={applicationModel?.title.text}
         />
-
         <StageCard
           stage="connect"
           number={1}
@@ -1153,7 +1170,6 @@ export function App() {
                 className={canStart ? "primary-action" : "secondary-action"}
                 type="button"
                 disabled={actionPending || !canStart}
-                aria-describedby="worker-action-help"
                 onClick={() =>
                   void runAction(window.ascent.startAutomationWorker)
                 }
@@ -1185,7 +1201,6 @@ export function App() {
                 }
                 type="button"
                 disabled={actionPending || !canInitialize}
-                aria-describedby="session-action-help"
                 onClick={() =>
                   void runAction(window.ascent.initializeAutomationSession)
                 }
@@ -1217,7 +1232,6 @@ export function App() {
                 className={canLaunch ? "primary-action" : "secondary-action"}
                 type="button"
                 disabled={actionPending || !canLaunch}
-                aria-describedby="chrome-action-help"
                 onClick={() => void runAction(window.ascent.launchBrowser)}
               >
                 Launch Chrome
@@ -1240,24 +1254,12 @@ export function App() {
               </button>
             </div>
           </div>
-          <div className="disabled-help">
-            <p id="worker-action-help">
-              Start Worker is available while the worker is stopped or failed.
-            </p>
-            <p id="session-action-help">
-              Initialize Session becomes available after the worker is ready.
-            </p>
-            <p id="chrome-action-help">
-              Launch Chrome becomes available after the session is active.
-            </p>
-          </div>
         </StageCard>
-
         <StageCard
           stage="inspect"
           number={2}
           title="Inspect"
-          description="Navigate the dedicated Chrome page to a sanitized HTTPS URL and capture its current structural model."
+          description="Navigate the dedicated Chrome page to a sanitized HTTPS URL and capture its current structural view."
           currentStage={currentStage}
         >
           <label className="url-field" htmlFor="application-url">
@@ -1267,9 +1269,8 @@ export function App() {
               type="url"
               inputMode="url"
               value={applicationUrl}
-              placeholder="https://example.com/apply"
+              placeholder="https://example.test/apply"
               disabled={actionPending}
-              aria-describedby="inspect-help"
               onChange={(event) => {
                 setApplicationUrl(event.target.value);
                 clearApplicationModel();
@@ -1281,7 +1282,6 @@ export function App() {
               className="primary-action"
               type="button"
               disabled={actionPending || !canInspect}
-              aria-describedby="inspect-help"
               onClick={() => {
                 clearApplicationModel();
                 void runAction(
@@ -1308,7 +1308,6 @@ export function App() {
                   applicationModel !== null,
                 )
               }
-              aria-describedby="refresh-help"
               onClick={() =>
                 void runAction(
                   () =>
@@ -1323,23 +1322,14 @@ export function App() {
               Refresh Model
             </button>
           </div>
-          <p className="disabled-help" id="inspect-help">
-            Inspection requires a connected Chrome session and a valid HTTPS
-            URL.
-          </p>
-          <p className="disabled-help" id="refresh-help">
-            Refreshing replaces the current capture and clears its drafts and
-            fill plan.
-          </p>
           {applicationModel ? (
             <PageSummary model={applicationModel} />
           ) : (
             <p className="empty-state">
-              No current-page model has been captured.
+              No current-view model has been captured.
             </p>
           )}
         </StageCard>
-
         <StageCard
           stage="draft"
           number={3}
@@ -1350,7 +1340,7 @@ export function App() {
           {applicationModel ? (
             <>
               <p className="section-note">
-                Drafts remain in memory and are tied to this current page and
+                Drafts remain in memory and are tied to this current view and
                 snapshot. Editing a draft clears the generated plan.
               </p>
               <QuestionCards
@@ -1361,40 +1351,38 @@ export function App() {
             </>
           ) : (
             <p className="empty-state">
-              Capture a current-page model before drafting answers.
+              Capture a current-view model before drafting answers.
             </p>
           )}
         </StageCard>
-
         <StageCard
           stage="review-plan"
           number={4}
           title="Review Plan"
-          description="Generate and review a non-executing plan for the currently captured page."
+          description="Generate and review a non-executing plan for the currently captured view."
           currentStage={currentStage}
         >
           <button
             className="primary-action plan-action"
             type="button"
-            disabled={actionPending || !applicationModel}
-            aria-describedby="plan-action-help"
+            disabled={
+              actionPending ||
+              !applicationModel ||
+              applicationModel.identityReliability !== "reliable"
+            }
             onClick={() => {
-              if (!applicationModel) return;
-              void runAction(
-                () =>
-                  window.ascent.createCurrentPageFillPlan(
-                    buildFillPlanRequest(applicationModel, drafts),
-                  ),
-                setFillPlan,
-              );
+              if (applicationModel)
+                void runAction(
+                  () =>
+                    window.ascent.createCurrentPageFillPlan(
+                      buildFillPlanRequest(applicationModel, drafts),
+                    ),
+                  setFillPlan,
+                );
             }}
           >
             Generate Fill Plan
           </button>
-          <p className="disabled-help" id="plan-action-help">
-            A captured current-page model is required. Generation does not
-            change Chrome.
-          </p>
           {fillPlan ? (
             <FillPlanReview plan={fillPlan} />
           ) : (
@@ -1402,18 +1390,16 @@ export function App() {
               <p className="scope-notice">{CURRENT_PAGE_SCOPE_NOTICE}</p>
               <p className="dry-run-notice">{DRY_RUN_NOTICE}</p>
               <p className="empty-state compact">
-                No current-page fill plan has been generated.
+                No current-view fill plan has been generated.
               </p>
             </div>
           )}
         </StageCard>
-
         {(operationalError ?? shellState?.worker.error?.message) && (
           <p className="operational-error" role="status">
             {operationalError ?? shellState?.worker.error?.message}
           </p>
         )}
-
         <footer className="diagnostics-footer">
           <BuildDiagnostics
             version={shellState?.metadata.version ?? "unknown"}

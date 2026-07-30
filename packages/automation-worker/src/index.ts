@@ -1,4 +1,11 @@
 export {
+  APPLICATION_VIEW_OBSERVER_DEBOUNCE_MS,
+  APPLICATION_VIEW_OBSERVER_GLOBAL,
+  reduceApplicationViewMutationRecords,
+  type ApplicationViewMutationRecordFacts,
+  type ApplicationViewMutationSignal,
+} from "./application-dom-observation";
+export {
   AutomationWorkerRuntime,
   type AutomationWorkerRuntimeOptions,
 } from "./runtime";
@@ -11,6 +18,8 @@ export {
   ApplicationTargetRegistry,
   buildApplicationPageModel,
   classifyApplicationAction,
+  enhanceApplicationFrames,
+  rawViewProjection,
   type ApplicationTargetMetadata,
   type ApplicationTargetType,
   type BuildApplicationPageModelInput,
@@ -21,6 +30,9 @@ export {
   type RawApplicationFrameContent,
   type RawApplicationMessage,
   type RawApplicationOption,
+  type RawApplicationFileUpload,
+  type RawApplicationRepeatableCollection,
+  type RawApplicationRepeatableRecord,
   type RawApplicationQuestion,
   type RawApplicationSection,
   type RawApplicationStructuralConstraints,

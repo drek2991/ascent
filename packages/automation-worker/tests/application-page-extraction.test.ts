@@ -1,453 +1,185 @@
 import { describe, expect, it } from "vitest";
 import {
+  canGroupComposite,
   classifyApplicationElement,
-  classifyGenericApplicationAction,
-  evaluateApplicationPageReadiness,
+  classifyRequirement,
+  deriveQuestionCardinality,
+  detectRepeatableCollections,
   evaluateApplicationVisibility,
-  isAnswerBearingControl,
-  isApplicationAction,
-  isGenericApplicationContext,
-  type ApplicationElementFacts,
-  type ApplicationVisibilityFacts,
-  type GenericApplicationContextFacts,
+  inferSemanticPart,
 } from "../src/application-page-extraction";
+import type {
+  RawApplicationControl,
+  RawApplicationRepeatableCollection,
+} from "../src/application-model";
 
-const applicationContext: GenericApplicationContextFacts = {
-  semanticContainers: ["main", "form"],
-  associatedWithApplicationStructure: true,
-};
+const control = (
+  overrides: Partial<RawApplicationControl> = {},
+): RawApplicationControl => ({
+  controlType: "text",
+  accessibleName: "Field",
+  disabled: false,
+  readOnly: false,
+  autocomplete: null,
+  options: [],
+  ...overrides,
+});
 
-function element(
-  overrides: Partial<ApplicationElementFacts> = {},
-): ApplicationElementFacts {
-  return {
-    kind: "input",
-    nativeInputType: "text",
-    role: null,
-    actionText: null,
-    context: applicationContext,
-    visibility: {},
-    ...overrides,
-  };
-}
-
-describe("generic application-page extraction policy", () => {
-  it("user case 7: separates native and operative actions from answer-bearing controls", () => {
-    const actions = [
-      element({ kind: "button", nativeInputType: null, actionText: "Next" }),
-      ...["button", "submit", "reset", "image"].map((nativeInputType) =>
-        element({ nativeInputType, actionText: "Continue" }),
-      ),
-      element({ kind: "generic", role: "button", actionText: "Save" }),
-    ];
-
+describe("generic V2 extraction rules", () => {
+  it("classifies native and ARIA answer controls while separating actions", () => {
     expect(
-      actions.every((candidate) => !isAnswerBearingControl(candidate)),
-    ).toBe(true);
-    expect(actions.every(isApplicationAction)).toBe(true);
-    expect(actions.map(classifyApplicationElement)).toEqual(
-      actions.map((candidate) =>
-        expect.objectContaining({
-          purpose: "application-action",
-          actionType: classifyGenericApplicationAction(
-            candidate.actionText ?? "",
-          ),
-        }),
-      ),
-    );
-  });
-
-  it("user case 8: treats application action links as actions, not questions", () => {
-    const actionLink = element({
-      kind: "link",
-      nativeInputType: null,
-      role: "link",
-      hasHref: true,
-      actionText: "Review answers",
-    });
-    const unrelatedLink = element({
-      kind: "link",
-      nativeInputType: null,
-      role: "link",
-      hasHref: true,
-      actionText: "Company information",
-    });
-
-    expect(classifyApplicationElement(actionLink)).toMatchObject({
-      purpose: "application-action",
-      actionType: "review",
-    });
-    expect(isAnswerBearingControl(actionLink)).toBe(false);
-    expect(classifyApplicationElement(unrelatedLink).purpose).toBe("other");
-  });
-
-  it("user case 9: preserves checkbox, radio, textbox, combobox, file, and rich-text answers", () => {
-    const answers = [
-      element({ nativeInputType: "checkbox" }),
-      element({ nativeInputType: "radio" }),
-      element({ kind: "generic", nativeInputType: null, role: "textbox" }),
-      element({ kind: "generic", nativeInputType: null, role: "combobox" }),
-      element({ nativeInputType: "file" }),
-      element({
-        kind: "generic",
-        nativeInputType: null,
-        role: null,
-        contentEditable: true,
-      }),
-    ];
-
-    expect(answers.every(isAnswerBearingControl)).toBe(true);
+      classifyApplicationElement({ kind: "input", nativeInputType: "text" })
+        .purpose,
+    ).toBe("answer-control");
     expect(
-      answers.map((candidate) => classifyApplicationElement(candidate).purpose),
-    ).toEqual(Array.from({ length: answers.length }, () => "answer-control"));
+      classifyApplicationElement({ kind: "generic", role: "combobox" }).purpose,
+    ).toBe("answer-control");
+    expect(
+      classifyApplicationElement({ kind: "button", actionText: "Continue" })
+        .purpose,
+    ).toBe("application-action");
   });
-
-  it("user case 10: excludes navigation and page-header/footer landmark contexts", () => {
-    for (const semanticContainer of [
-      "nav",
-      "navigation",
-      "header",
-      "banner",
-      "footer",
-      "contentinfo",
-    ]) {
-      const candidate = element({
-        context: {
-          semanticContainers: [semanticContainer, "form"],
-          associatedWithApplicationStructure: true,
-        },
-      });
-      expect(isGenericApplicationContext(candidate.context)).toBe(false);
-      expect(classifyApplicationElement(candidate).purpose).toBe(
-        "excluded-context",
-      );
-    }
-  });
-
-  it("user case 11: conservatively excludes cookie, privacy, and consent chrome", () => {
-    for (const pageChrome of ["cookie", "privacy", "consent"] as const) {
-      const candidate = element({
+  it("recognizes only a semantically paired button proxy", () => {
+    expect(
+      classifyApplicationElement({
         kind: "button",
-        nativeInputType: null,
-        actionText: "Continue",
-        context: {
-          pageChrome: [pageChrome],
-          associatedWithApplicationStructure: false,
-        },
-      });
-      expect(classifyApplicationElement(candidate).purpose).toBe(
-        "excluded-context",
-      );
-    }
-  });
-
-  it("user case 12: derives readiness only from filtered application questions and actions", () => {
-    const cookieContinue = element({
-      kind: "button",
-      nativeInputType: null,
-      actionText: "Continue",
-      context: { pageChrome: ["cookie"] },
-    });
-    const navigationSearch = element({
-      role: "textbox",
-      context: {
-        semanticContainers: ["navigation"],
-        globalUtility: "search",
-      },
-    });
-    const globalSignIn = element({
-      kind: "button",
-      nativeInputType: null,
-      actionText: "Sign in",
-      context: {
-        semanticContainers: ["main"],
-        globalUtility: "authentication",
-        associatedWithApplicationStructure: false,
-      },
-    });
-    const globalSearch = element({
-      kind: "button",
-      nativeInputType: null,
-      actionText: "Search",
-      context: {
-        semanticContainers: ["main"],
-        globalUtility: "search",
-        associatedWithApplicationStructure: false,
-      },
-    });
-    const nonApplicationCandidates = [
-      cookieContinue,
-      navigationSearch,
-      globalSignIn,
-      globalSearch,
-    ];
-
+        role: "button",
+        ariaHasPopup: "listbox",
+        hasControlledOptions: true,
+      }).purpose,
+    ).toBe("answer-control");
     expect(
-      evaluateApplicationPageReadiness({
-        candidates: nonApplicationCandidates,
-      }),
-    ).toEqual({
-      ready: false,
-      questionControlCount: 0,
-      applicationActionCount: 0,
-    });
-
+      classifyApplicationElement({
+        kind: "button",
+        role: "button",
+        ariaHasPopup: "listbox",
+        hasControlledOptions: false,
+      }).purpose,
+    ).toBe("application-action");
+  });
+  it("handles visibility and hidden backing proxies conservatively", () => {
     expect(
-      evaluateApplicationPageReadiness({
-        candidates: [
-          ...nonApplicationCandidates,
-          element({ nativeInputType: "checkbox" }),
-          element({
-            kind: "button",
-            nativeInputType: null,
-            actionText: "Save and continue",
-          }),
-        ],
-      }),
-    ).toEqual({
-      ready: true,
-      questionControlCount: 1,
-      applicationActionCount: 1,
-    });
-  });
-
-  it("user case 13: rejects own or ancestor hard-hidden states", () => {
-    const states: Array<{
-      facts: ApplicationVisibilityFacts;
-      reason: string;
-    }> = [
-      { facts: { own: { hidden: true } }, reason: "hidden" },
-      {
-        facts: { ancestors: [{ ariaHidden: true }] },
-        reason: "aria-hidden",
-      },
-      { facts: { own: { inert: true } }, reason: "inert" },
-      {
-        facts: { ancestors: [{ displayNone: true }] },
-        reason: "display-none",
-      },
-      {
-        facts: { own: { visibilityHiddenOrCollapse: true } },
-        reason: "visibility-hidden-or-collapse",
-      },
-      {
-        facts: { ancestors: [{ contentVisibilityHidden: true }] },
-        reason: "content-visibility-hidden",
-      },
-    ];
-
-    for (const state of states) {
-      expect(evaluateApplicationVisibility(state.facts)).toEqual({
-        visible: false,
-        representedByProxy: false,
-        reason: state.reason,
-      });
-    }
-  });
-
-  it("user case 14: preserves structurally hidden controls with credible visible proxies", () => {
-    for (const structuralFacts of [
-      { opacityZero: true },
-      { zeroSize: true },
-      { fullyClipped: true },
-      { offCanvas: true },
-    ]) {
-      expect(
-        evaluateApplicationVisibility({
-          ...structuralFacts,
-          associatedRepresentations: [
-            {
-              visible: true,
-              humanFacing: true,
-              operable: true,
-            },
-          ],
-          nonHumanEvidence: ["not-user-operable"],
-        }),
-      ).toEqual({
-        visible: true,
-        representedByProxy: true,
-        reason: "visible",
-      });
-    }
-
-    expect(
-      isAnswerBearingControl(
-        element({
-          nativeInputType: "checkbox",
-          visibility: {
-            opacityZero: true,
-            associatedRepresentations: [
-              {
-                visible: true,
-                humanFacing: true,
-                operable: true,
-              },
-            ],
-          },
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it("excludes the live collapsed clip-region structure without relying on wording", () => {
-    const liveStructure: ApplicationVisibilityFacts = {
-      zeroSize: false,
-      fullyClipped: false,
-      collapsedClipRegion: true,
-      associatedRepresentations: [
-        {
-          visible: false,
-          humanFacing: false,
-          operable: true,
-        },
-      ],
-    };
-
-    expect(evaluateApplicationVisibility(liveStructure)).toEqual({
-      visible: false,
-      representedByProxy: false,
-      reason: "collapsed-clip-region",
-    });
-    expect(isAnswerBearingControl(element({ visibility: liveStructure }))).toBe(
-      false,
-    );
+      evaluateApplicationVisibility({ own: { displayNone: true } }),
+    ).toMatchObject({ visible: false, reason: "display-none" });
     expect(
       evaluateApplicationVisibility({
-        ...liveStructure,
+        opacityZero: true,
         associatedRepresentations: [
-          {
-            visible: true,
-            humanFacing: true,
-            operable: true,
-          },
+          { visible: true, humanFacing: true, operable: true },
         ],
       }),
-    ).toEqual({
-      visible: true,
-      representedByProxy: true,
-      reason: "visible",
-    });
-  });
-
-  it("user case 15: excludes suspicious structure only with combined nonhuman evidence", () => {
+    ).toMatchObject({ visible: true, representedByProxy: true });
     expect(
       evaluateApplicationVisibility({
         zeroSize: true,
-        fullyClipped: true,
-        associatedRepresentations: [],
-        nonHumanEvidence: ["automation-only", "not-user-operable"],
-      }),
-    ).toEqual({
-      visible: false,
-      representedByProxy: false,
-      reason: "structural-and-nonhuman",
-    });
-
-    expect(
-      evaluateApplicationVisibility({
-        zeroSize: true,
-        associatedRepresentations: [
-          {
-            visible: true,
-            humanFacing: true,
-            operable: false,
-          },
-        ],
-        nonHumanEvidence: ["not-user-operable"],
+        nonHumanEvidence: ["robot-or-honeypot-language"],
       }).visible,
     ).toBe(false);
   });
-
-  it("user case 16: never excludes from robot or honeypot wording alone", () => {
-    expect(
-      evaluateApplicationVisibility({
-        nonHumanEvidence: ["robot-or-honeypot-language"],
-      }),
-    ).toEqual({
-      visible: true,
-      representedByProxy: false,
-      reason: "visible",
-    });
-    expect(
-      isAnswerBearingControl(
-        element({
-          visibility: {
-            nonHumanEvidence: ["robot-or-honeypot-language"],
-          },
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it("user case 17: preserves normal-flow controls below the viewport", () => {
-    expect(
-      evaluateApplicationVisibility({
-        offCanvas: true,
-        normalFlowBelowFold: true,
-        associatedRepresentations: [],
-        nonHumanEvidence: ["not-user-operable"],
-      }),
-    ).toEqual({
-      visible: true,
-      representedByProxy: false,
-      reason: "visible",
-    });
-  });
-
-  it("uses deterministic privacy-safe facts without values or DOM resolution data", () => {
-    const facts = element({
-      nativeInputType: "file",
-      context: applicationContext,
-      visibility: {
-        zeroSize: true,
-        associatedRepresentations: [
-          {
-            kind: "custom-control",
-            visible: true,
-            humanFacing: true,
-            operable: true,
-          },
-        ],
-      },
-    });
-
-    expect(classifyApplicationElement(facts)).toEqual(
-      classifyApplicationElement(structuredClone(facts)),
-    );
-    const serialized = JSON.stringify(facts);
-    for (const prohibitedProperty of [
-      "value",
-      "selector",
-      "rawId",
-      "domId",
-      "content",
-      "password",
-      "credential",
-      "sensitive",
-    ]) {
-      expect(serialized).not.toContain(`"${prohibitedProperty}"`);
-    }
-  });
-
   it.each([
-    ["Next", "continue"],
-    ["Save", "save"],
-    ["Save & continue", "save-and-continue"],
-    ["Previous", "back"],
-    ["Review answers", "review"],
-    ["Submit", "submit"],
-    ["Cancel", "cancel"],
-    ["Add another", "add-another"],
-    ["Remove entry", "remove"],
-    ["Upload resume", "upload"],
-    ["Sign in", "sign-in"],
-    ["Create account", "create-account"],
-    ["Custom action", "unknown"],
+    [{ nativeRequired: true }, "required", "native-required"],
+    [{ ariaRequired: true }, "required", "aria-required"],
+    [{ groupRequired: true }, "required", "group-required"],
+    [{ visibleRequiredText: true }, "required", "visible-required-text"],
+    [
+      { visibleAssociatedAsterisk: true },
+      "required",
+      "visible-required-marker",
+    ],
+    [{ explicitOptionalText: true }, "optional", "explicit-optional-text"],
+    [{ workdayRequiredMarker: true }, "required", "workday-required-marker"],
+    [
+      { workdayRequiredMetadata: true },
+      "required",
+      "workday-required-metadata",
+    ],
+    [
+      { workdayOptionalMetadata: true },
+      "optional",
+      "workday-optional-metadata",
+    ],
+    [{}, "unspecified", undefined],
+  ] as const)("classifies requirement evidence %#", (facts, state, rule) => {
+    const result = classifyRequirement(facts);
+    expect(result.state).toBe(state);
+    if (rule)
+      expect(result.evidence.some((item) => item.ruleId === rule)).toBe(true);
+  });
+  it("preserves conflicting evidence and emits a fixed conflict diagnostic", () => {
+    const result = classifyRequirement({
+      nativeRequired: true,
+      explicitOptionalText: true,
+    });
+    expect(result.state).toBe("unspecified");
+    expect(result.evidence.map((item) => item.ruleId)).toEqual([
+      "native-required",
+      "explicit-optional-text",
+      "requirement-conflict",
+    ]);
+  });
+  it("does not infer requirement from an unassociated decorative marker", () =>
+    expect(classifyRequirement({}).state).toBe("unspecified"));
+  it.each([
+    ["Month", null, null, "month"],
+    ["Field", "bday-day", null, "day"],
+    ["Field", null, "dateSectionYear-input", "year"],
+    ["Country code", null, null, "country-code"],
+    ["Family name", null, null, "family-name"],
   ] as const)(
-    "aligns generic action %s with %s vocabulary",
-    (text, expected) => {
-      expect(classifyGenericApplicationAction(text)).toBe(expected);
-    },
+    "infers semantic part %s",
+    (label, autocomplete, marker, expected) =>
+      expect(inferSemanticPart(label, autocomplete, marker)).toBe(expected),
   );
+  it("groups only complete, unique semantic parts", () => {
+    expect(
+      canGroupComposite([
+        control({ semanticPart: "month" }),
+        control({ semanticPart: "year" }),
+      ]),
+    ).toBe(true);
+    expect(
+      canGroupComposite([
+        control({ semanticPart: "month" }),
+        control({ semanticPart: null }),
+      ]),
+    ).toBe(false);
+    expect(
+      canGroupComposite([
+        control({ semanticPart: "month" }),
+        control({ semanticPart: "month" }),
+      ]),
+    ).toBe(false);
+  });
+  it("derives choice cardinality conservatively", () => {
+    expect(
+      deriveQuestionCardinality([control({ choiceCardinality: "single" })]),
+    ).toBe("single");
+    expect(
+      deriveQuestionCardinality([
+        control({ choiceCardinality: "single" }),
+        control({ choiceCardinality: "multiple" }),
+      ]),
+    ).toBe("unknown");
+    expect(deriveQuestionCardinality([control()])).toBeNull();
+  });
+  it("requires explicit repeat evidence", () => {
+    const base: RawApplicationRepeatableCollection = {
+      label: "Experience",
+      records: [{ label: "One", questions: [] }],
+      hasAddAction: false,
+      structureEvidence: [],
+    };
+    expect(detectRepeatableCollections([base])).toEqual([]);
+    expect(
+      detectRepeatableCollections([{ ...base, hasAddAction: true }]),
+    ).toHaveLength(1);
+    expect(
+      detectRepeatableCollections([
+        {
+          ...base,
+          records: [...base.records, { label: "Two", questions: [] }],
+        },
+      ]),
+    ).toHaveLength(1);
+  });
 });

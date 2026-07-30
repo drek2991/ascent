@@ -2,7 +2,7 @@
 
 Ascent is a desktop-first macOS job application assistant. The active product scope is the **Job Auto-Applier MVP**. Dashboard and job-tracking functionality are deferred to the later MLP portion.
 
-M0-005 adds local current-page answer drafts and an explicit, versioned dry-run fill plan on top of the read-only generic page model. M0-005A organizes that existing development workflow into scannable Connect, Inspect, Draft, and Review Plan stages, with readable question/plan cards and collapsed diagnostics. Neither milestone interacts with or mutates Chrome application fields.
+M0-006 upgrades the read-only application model and dry-run fill plan to version 2 for the **current stabilized ATS view**. It adds opaque logical-view identity, strict required/optional/unspecified evidence, composite questions, custom-control semantics, structural file metadata, semantic sections and repeatable records, bounded Workday enhancements, sensitive-answer policy, and conservative Review/Submit-boundary classification. The four Connect, Inspect, Draft, and Review Plan stages remain non-executing: M0-006 does not fill, click, upload, traverse, approve, or submit in Chrome.
 
 ## Prerequisites
 
@@ -46,10 +46,10 @@ npm run test
 npm audit --omit=dev
 ```
 
-Focused M0-005 fill-plan tests:
+Focused M0-006 model, identity, policy, Workday, planner, and desktop-boundary tests:
 
 ```bash
-npm run test -- packages/shared/tests/fill-plan.test.ts packages/shared/tests/automation-protocol.test.ts packages/automation-worker/tests/fill-planner.test.ts packages/automation-worker/tests/runtime.test.ts apps/desktop/tests/ipc.test.ts apps/desktop/tests/shell.test.ts
+npm run test -- packages/shared/tests/application-page-model.test.ts packages/shared/tests/fill-plan.test.ts packages/shared/tests/automation-protocol.test.ts packages/automation-worker/tests/application-model.test.ts packages/automation-worker/tests/application-page-extraction.test.ts packages/automation-worker/tests/application-view-identity.test.ts packages/automation-worker/tests/answer-policy.test.ts packages/automation-worker/tests/workday-application-enhancements.test.ts packages/automation-worker/tests/fill-planner.test.ts packages/automation-worker/tests/runtime.test.ts apps/desktop/tests/ipc.test.ts apps/desktop/tests/shell.test.ts apps/desktop/tests/renderer-presentation.test.tsx
 ```
 
 Physical-Mac smoke testing:
@@ -64,7 +64,9 @@ For M0-005, use the accepted HP Workday Create Account page. Start the worker an
 
 For M0-005A, repeat that flow and confirm the four visible workflow stages, compact Worker/Session/Chrome/Revision status header, current-page summary, Required and Optional badges, separate Editable/Manual completion/Unavailable/Prohibited states, and the **Current-page plan status** wording. Passwords must say **Manual entry required in Chrome. Ascent does not accept passwords.** and no password draft input may exist. The plan must show compact disposition counts, hide empty group bodies, and display both the full current-page scope disclaimer and full dry-run notice. Use the keyboard to operate all controls and the native Technical details, Frame summaries, Raw observed actions, Observed messages, model/plan warning, entry details, and Build diagnostics disclosures. At the 720-pixel minimum window width, long questions and URLs must wrap with no horizontal scrolling. Confirm Submit remains warning-styled metadata with no interactive control and Chrome remains unchanged.
 
-Open **Build diagnostics** and confirm the application package, automation protocol, application model, and fill-plan versions. The Git commit is collected only at compile time using a bounded fixed Git invocation and should match `git rev-parse --short=12 HEAD` for the tested build; if Git metadata was unavailable during the build, it safely displays `unknown`. No Git command runs in the packaged application.
+For M0-006, run the twelve-view physical-Mac procedure and value-free final Review category benchmark in [the Workday coverage ledger](docs/m0-006-workday-coverage.md). Confirm same-document Workday step changes rotate the application-view ID, answer/value-only changes do not, stale/uncertain status clears displayed models/drafts/plans, Review or Submit-boundary views are always review-required, and no page mutation occurs. The initial implementation truthfully leaves these Mac outcomes `not run`; acceptance requires the documented documentation-only ledger closeout commit.
+
+Open **Build diagnostics** and confirm the application package, automation protocol, application model, and fill-plan versions. M0-006 must display application model 2 and fill plan 2 while the automation protocol remains 1. The Git commit is collected only at compile time using a bounded fixed Git invocation and should match `git rev-parse --short=12 HEAD` for the tested build; if Git metadata was unavailable during the build, it safely displays `unknown`. No Git command runs in the packaged application.
 
 ## Repository structure
 
@@ -142,9 +144,9 @@ The worker does not return field values, hidden inputs, password contents, cooki
 
 Probable ATS classification is a non-authoritative hint: `workday`, `greenhouse`, or `unknown`. It uses requested/final hostnames and limited stable structural markers. Unknown sites remain inspectable. No Workday or Greenhouse adapter or ATS-specific execution exists in M0-004.
 
-## Generic application page model
+## Current-view application model V2
 
-M0-004 defines `ApplicationPageModelV1` with an independent `applicationPageModelVersion: 1` as an ATS-neutral, deterministic structural snapshot for later application-engine work. The model contains sanitized requested, final, and compatibility URLs; probable ATS classification and evidence; a required stabilization status; main-page visible form, question, control, and action counts; and a hierarchy of frames, forms, sections, questions, controls, options, actions, and validation/status messages, plus independent truncation metadata. Questions outside form sections are retained as ungrouped frame questions so meaningful page-level answer controls are not silently omitted. Ordered forms, sections, questions, controls, options, and actions preserve document-relative presentation. Answer-bearing questions support native inputs, textareas, selects, listboxes, spinbuttons, radio/checkbox groups, rich text, and corresponding ARIA controls. Native and ARIA buttons, operational input types, and application-scoped action links are classified only as actions, never as questions.
+M0-006 defines `ApplicationPageModelV2` with `applicationPageModelVersion: 2` as an ATS-neutral structural observation of the current stabilized logical view. It carries sanitized requested/final URLs, page-instance/snapshot/application-view identities, identity reliability, probable ATS evidence, conservative page purpose, semantic summaries, flat reference-validated frames/forms/sections/collections/records/questions/actions/messages, and exact bounded truncation counts. Questions retain requirement state and fixed evidence, answer policy, composite controls and semantic parts, choice cardinality, interaction mode, structural file capability, safe option selection state, and visible wording-truncation metadata. Workday annotations run only after authorized Workday classification and exact allowlisted marker association; unknown ATS pages always use generic rules.
 
 The public `pageInstanceId` remains stable across repeated captures and same-document History API or fragment navigation for one main document. It rotates on reload, true new-document navigation, page/context closure, or browser-state reset. Every newly executed capture receives a fresh public `snapshotId`; exact replay of the same command ID returns the cached original `snapshotId`. All frame, form, section, question, control, option, action, and message IDs are opaque, snapshot-local identities that must not be reused across captures.
 
@@ -162,11 +164,11 @@ Questions and controls expose richer read-only structural metadata: document-rel
 
 The model never includes entered values, selected/checked state, file paths or contents, password, one-time-code, payment-card, SSN, taxpayer, credential, passcode, or similarly sensitive controls. It also excludes cookies, storage, sessions, raw HTML, arbitrary page text and attributes, query strings, fragments, and credentials in URLs. Help, validation, warning, and page-message content is represented by generic presence indicators so arbitrary page text and personal data do not cross the worker boundary; severity and structural association remain available. All model and registry data remains in worker memory only.
 
-## Current-page answer drafts and dry-run fill plans
+## Current-view answer drafts and dry-run fill plans
 
-The renderer keeps explicitly entered draft answers only in local React memory. Drafts use a strict union: exact text, boolean, one opaque option ID, or a unique bounded list of opaque option IDs. Raw option values and labels are not execution targets. Drafts are bound to the active session, page instance, and snapshot and clear when a new inspection starts, the model refreshes, page identity or worker revision changes, Chrome closes, the session closes, or the worker stops. Editing any draft invalidates the displayed plan. Drafts and plans are never written to disk, cloud, URLs, analytics, or logs.
+The renderer keeps explicitly entered draft answers only in local React memory. Drafts use a strict union: exact text, boolean, one opaque option ID, or a unique bounded list of opaque option IDs. Raw option values are never execution targets. Drafts are grouped by logical question and bind to the active page instance, application view, and snapshot. They clear when inspection/refresh starts or fails, the worker/session/Chrome closes, the browser status reports stale/uncertain/different view identity, or other accepted invalidation occurs. Editing any draft invalidates the displayed plan. Drafts and plans are never persisted.
 
-`FillPlanV1` has the independent strict `fillPlanVersion: 1`. A plan carries an opaque ID and entry IDs, timestamp, safe session association, page-instance ID, snapshot ID, worker revision, overall status, ordered entries, disposition counts, missing-required summaries, bounded warnings, and truncation metadata. Review text is bounded to 500 characters; option review uses bounded visible labels, never raw option values. Plan generation is user-triggered only through **Generate Fill Plan** and the UI states **Dry run only — no changes have been made to Chrome.**
+`FillPlanV2` has independent `fillPlanVersion: 2` and `scope: "current-view"`. One plan entry represents one logical question with ordered per-control review components. Only positively required questions enter Missing Required; unanswered unspecified requirements are review-required rather than silently optional. Partial composites, incomplete wording, partial models, Review views, Submit boundaries, and zero-answer-control views cannot produce unqualified readiness. File controls remain manual-only, and no file/path proposal type exists. Plan generation remains explicitly user-triggered and the exact dry-run notice states that it does not enter answers, navigate, activate ATS actions, or submit anything.
 
 Future-execution readiness is limited to compatible text, email, phone, URL, number, date, month, time, textarea, standalone checkbox, known single/multiple choices, and comboboxes with complete structural options. Structural length, numeric range, and machine-readable date/month/time constraints are checked. Unknown targets, stale page or snapshot identities, mismatched question/control/option associations, incompatible answer kinds, duplicate choices, and hard limits fail with controlled errors.
 
@@ -195,8 +197,8 @@ Unexpected Chrome closure changes browser lifecycle to `failed` without incremen
 
 ## Current limitations
 
-All automation/session state, command-ID cache entries, inspection snapshots, application page models, target metadata, answer drafts, fill plans, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. Physical-Mac readability and build-diagnostics verification for M0-005A remains pending before merge.
+All automation/session state, command-ID cache entries, inspection snapshots, application page models, view-identity mappings, target metadata, answer drafts, fill plans, and browser lifecycle status are in memory. Only the dedicated Chrome profile persists across application restarts. Packaging, signing, and notarization are not part of this milestone. The physical-Mac Workday walkthrough and documentation-only ledger closeout remain required before M0-006 acceptance.
 
-M0-005 and M0-005A intentionally do **not** implement browser form filling or editing, clicks or selection, application traversal, back/next execution, uploads, password or SSN handling, authentication management, profiles, answer matching, AI inference or generated writing, application records, approval, submission, dashboard functionality, ATS adapters or ATS-specific execution, cloud services, or application-content persistence.
+M0-006 intentionally does **not** implement browser form filling or editing, clicks or selection, application traversal, back/next execution, uploads, password or SSN handling, multi-view accumulation, persistence, profile matching or answer generation, review reconciliation, application-wide completeness/readiness, approval, submission, dashboard/SaaS work, generic IPC, renderer selectors/locators/DOM references, or M0-007 work.
 
 See [the approved architecture](docs/architecture.md) for the long-term system direction.

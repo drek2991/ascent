@@ -1,40 +1,27 @@
-import type { ApplicationActionType } from "@ascent/shared";
-import { classifyApplicationAction } from "./application-model";
+import type {
+  ApplicationChoiceCardinality,
+  ApplicationControlSemanticPart,
+  ApplicationRequirementEvidenceV2,
+  ApplicationRequirementState,
+  ApplicationStructureEvidenceV2,
+} from "@ascent/shared";
+import type {
+  RawApplicationControl,
+  RawApplicationQuestion,
+  RawApplicationRepeatableCollection,
+  RawApplicationSection,
+} from "./application-model";
 
-/**
- * DOM-free facts consumed by the generic application-page extraction policy.
- * The browser boundary can collect these facts without exposing selectors, DOM
- * identifiers, field values, or element handles to this module.
- */
 export type ApplicationElementKind =
   "input" | "button" | "textarea" | "select" | "link" | "generic";
-
 export type GenericPageChromeKind = "cookie" | "privacy" | "consent";
-
 export type GlobalUtilityKind = "authentication" | "search";
-
-const EXCLUDED_LANDMARKS = [
-  "nav",
-  "navigation",
-  "header",
-  "banner",
-  "footer",
-  "contentinfo",
-] as const;
-
-export type ExcludedLandmark = (typeof EXCLUDED_LANDMARKS)[number];
-
 export interface GenericApplicationContextFacts {
-  /** Semantic elements and ARIA landmarks containing the candidate. */
   semanticContainers?: readonly string[];
-  /** Pre-normalized, generic page-chrome evidence; never raw page text. */
   pageChrome?: readonly GenericPageChromeKind[];
-  /** Global account/search utilities are ignored only for readiness. */
   globalUtility?: GlobalUtilityKind | null;
-  /** True when structure associates the candidate with application content. */
   associatedWithApplicationStructure?: boolean;
 }
-
 export interface VisibilityLayerFacts {
   hidden?: boolean;
   ariaHidden?: boolean;
@@ -43,35 +30,28 @@ export interface VisibilityLayerFacts {
   visibilityHiddenOrCollapse?: boolean;
   contentVisibilityHidden?: boolean;
 }
-
 export interface AssociatedRepresentationFacts {
   visible: boolean;
   humanFacing: boolean;
-  /** The representation itself, or its association, operates the candidate. */
   operable: boolean;
 }
-
 export type NonHumanVisibilityEvidence =
   | "automation-only"
   | "not-user-operable"
   | "presentation-only"
   | "robot-or-honeypot-language";
-
 export interface ApplicationVisibilityFacts {
   own?: VisibilityLayerFacts;
   ancestors?: readonly VisibilityLayerFacts[];
   opacityZero?: boolean;
   zeroSize?: boolean;
   fullyClipped?: boolean;
-  /** CSS clip or clip-path resolves to a zero-area painted region. */
   collapsedClipRegion?: boolean;
   offCanvas?: boolean;
-  /** Recorded explicitly so a below-fold control is never treated as off-canvas. */
   normalFlowBelowFold?: boolean;
   associatedRepresentations?: readonly AssociatedRepresentationFacts[];
   nonHumanEvidence?: readonly NonHumanVisibilityEvidence[];
 }
-
 export type ApplicationVisibilityReason =
   | "visible"
   | "hidden"
@@ -82,51 +62,43 @@ export type ApplicationVisibilityReason =
   | "content-visibility-hidden"
   | "collapsed-clip-region"
   | "structural-and-nonhuman";
-
 export interface ApplicationVisibilityDecision {
   visible: boolean;
   representedByProxy: boolean;
   reason: ApplicationVisibilityReason;
 }
-
 export interface ApplicationElementFacts {
   kind: ApplicationElementKind;
   nativeInputType?: string | null;
   role?: string | null;
   contentEditable?: boolean;
   hasHref?: boolean;
-  /** Accessible action wording only; never an entered or selected value. */
   actionText?: string | null;
+  ariaHasPopup?: string | null;
+  hasControlledOptions?: boolean;
   context?: GenericApplicationContextFacts;
   visibility?: ApplicationVisibilityFacts;
 }
-
 export type ApplicationElementPurpose =
   | "answer-control"
   | "application-action"
   | "excluded-context"
   | "not-visible"
   | "other";
-
 export interface ApplicationExtractionDecision {
   purpose: ApplicationElementPurpose;
-  actionType: ApplicationActionType | null;
   visibility: ApplicationVisibilityDecision;
 }
 
-export interface ApplicationPageReadinessFacts {
-  candidates: readonly ApplicationElementFacts[];
-}
-
-export interface ApplicationPageReadiness {
-  ready: boolean;
-  questionControlCount: number;
-  applicationActionCount: number;
-}
-
+const EXCLUDED_LANDMARKS = new Set([
+  "nav",
+  "navigation",
+  "header",
+  "banner",
+  "footer",
+  "contentinfo",
+]);
 const ACTION_INPUT_TYPES = new Set(["button", "submit", "reset", "image"]);
-const EXCLUDED_INPUT_TYPES = new Set(["hidden", ...ACTION_INPUT_TYPES]);
-const EXCLUDED_LANDMARK_SET = new Set<string>(EXCLUDED_LANDMARKS);
 const ANSWER_ROLES = new Set([
   "checkbox",
   "combobox",
@@ -136,180 +108,242 @@ const ANSWER_ROLES = new Set([
   "spinbutton",
   "textbox",
 ]);
-function normalizeToken(value: string | null | undefined) {
-  return (value ?? "").trim().toLowerCase();
-}
-
-/** Delegates to the generic vocabulary owned by application-model.ts. */
-export const classifyGenericApplicationAction = classifyApplicationAction;
-
+const normalize = (value: string | null | undefined) =>
+  (value ?? "").trim().toLowerCase();
 export function isGenericApplicationContext(
-  facts: GenericApplicationContextFacts | undefined,
+  facts?: GenericApplicationContextFacts,
 ) {
-  const containers = facts?.semanticContainers ?? [];
-  if (
-    containers.some((container) =>
-      EXCLUDED_LANDMARK_SET.has(normalizeToken(container)),
-    )
-  ) {
-    return false;
-  }
-  return (facts?.pageChrome?.length ?? 0) === 0;
+  return (
+    !(facts?.semanticContainers ?? []).some((item) =>
+      EXCLUDED_LANDMARKS.has(normalize(item)),
+    ) && (facts?.pageChrome?.length ?? 0) === 0
+  );
 }
-
-function hiddenLayerReason(
+function hiddenReason(
   layer: VisibilityLayerFacts,
 ): ApplicationVisibilityReason | null {
-  if (layer.hidden === true) return "hidden";
-  if (layer.ariaHidden === true) return "aria-hidden";
-  if (layer.inert === true) return "inert";
-  if (layer.displayNone === true) return "display-none";
-  if (layer.visibilityHiddenOrCollapse === true) {
-    return "visibility-hidden-or-collapse";
-  }
-  if (layer.contentVisibilityHidden === true) {
-    return "content-visibility-hidden";
-  }
+  if (layer.hidden) return "hidden";
+  if (layer.ariaHidden) return "aria-hidden";
+  if (layer.inert) return "inert";
+  if (layer.displayNone) return "display-none";
+  if (layer.visibilityHiddenOrCollapse) return "visibility-hidden-or-collapse";
+  if (layer.contentVisibilityHidden) return "content-visibility-hidden";
   return null;
 }
-
 export function evaluateApplicationVisibility(
-  facts: ApplicationVisibilityFacts | undefined,
+  facts: ApplicationVisibilityFacts = {},
 ): ApplicationVisibilityDecision {
-  const visibility = facts ?? {};
-  const ownHiddenReason = visibility.own
-    ? hiddenLayerReason(visibility.own)
-    : null;
-  if (ownHiddenReason !== null) {
-    return {
-      visible: false,
-      representedByProxy: false,
-      reason: ownHiddenReason,
-    };
+  const own = facts.own ? hiddenReason(facts.own) : null;
+  if (own) return { visible: false, representedByProxy: false, reason: own };
+  for (const ancestor of facts.ancestors ?? []) {
+    const reason = hiddenReason(ancestor);
+    if (reason) return { visible: false, representedByProxy: false, reason };
   }
-  for (const ancestor of visibility.ancestors ?? []) {
-    const reason = hiddenLayerReason(ancestor);
-    if (reason !== null) {
-      return { visible: false, representedByProxy: false, reason };
-    }
-  }
-
-  const structurallySuspicious =
-    visibility.opacityZero === true ||
-    visibility.zeroSize === true ||
-    visibility.fullyClipped === true ||
-    visibility.collapsedClipRegion === true ||
-    (visibility.offCanvas === true && visibility.normalFlowBelowFold !== true);
-  const representedByProxy =
-    structurallySuspicious &&
-    (visibility.associatedRepresentations ?? []).some(
-      (representation) =>
-        representation.visible &&
-        representation.humanFacing &&
-        representation.operable,
-    );
-
-  if (representedByProxy) {
+  const suspicious =
+    facts.opacityZero ||
+    facts.zeroSize ||
+    facts.fullyClipped ||
+    facts.collapsedClipRegion ||
+    (facts.offCanvas && !facts.normalFlowBelowFold);
+  const proxy = Boolean(
+    suspicious &&
+    (facts.associatedRepresentations ?? []).some(
+      (item) => item.visible && item.humanFacing && item.operable,
+    ),
+  );
+  if (proxy)
     return { visible: true, representedByProxy: true, reason: "visible" };
-  }
-  if (visibility.collapsedClipRegion === true) {
+  if (facts.collapsedClipRegion)
     return {
       visible: false,
       representedByProxy: false,
       reason: "collapsed-clip-region",
     };
-  }
-  if (
-    structurallySuspicious &&
-    (visibility.nonHumanEvidence?.length ?? 0) > 0
-  ) {
+  if (suspicious && (facts.nonHumanEvidence?.length ?? 0) > 0)
     return {
       visible: false,
       representedByProxy: false,
       reason: "structural-and-nonhuman",
     };
-  }
   return { visible: true, representedByProxy: false, reason: "visible" };
 }
-
-function classifyEligibleElement(
-  facts: ApplicationElementFacts,
-  visibility: ApplicationVisibilityDecision,
-): ApplicationExtractionDecision {
-  const inputType = normalizeToken(facts.nativeInputType);
-  const role = normalizeToken(facts.role);
-  const nativeAction =
-    facts.kind === "button" ||
-    (facts.kind === "input" && ACTION_INPUT_TYPES.has(inputType)) ||
-    role === "button";
-  const actionType = classifyGenericApplicationAction(facts.actionText ?? "");
-  const isLink =
-    facts.kind === "link" || role === "link" || facts.hasHref === true;
-
-  if (nativeAction || (isLink && actionType !== "unknown")) {
-    return { purpose: "application-action", actionType, visibility };
-  }
-
-  const answerBearing =
-    (facts.kind === "input" && !EXCLUDED_INPUT_TYPES.has(inputType)) ||
-    facts.kind === "textarea" ||
-    facts.kind === "select" ||
-    facts.contentEditable === true ||
-    ANSWER_ROLES.has(role);
-  return {
-    purpose: answerBearing ? "answer-control" : "other",
-    actionType: null,
-    visibility,
-  };
-}
-
 export function classifyApplicationElement(
   facts: ApplicationElementFacts,
 ): ApplicationExtractionDecision {
   const visibility = evaluateApplicationVisibility(facts.visibility);
-  if (!visibility.visible) {
-    return { purpose: "not-visible", actionType: null, visibility };
+  if (!visibility.visible) return { purpose: "not-visible", visibility };
+  if (!isGenericApplicationContext(facts.context))
+    return { purpose: "excluded-context", visibility };
+  const type = normalize(facts.nativeInputType);
+  const role = normalize(facts.role);
+  if (
+    (facts.kind === "button" &&
+      !(facts.ariaHasPopup && facts.hasControlledOptions)) ||
+    ACTION_INPUT_TYPES.has(type) ||
+    (role === "button" && !(facts.ariaHasPopup && facts.hasControlledOptions))
+  )
+    return { purpose: "application-action", visibility };
+  const answer =
+    (facts.kind === "input" && type !== "hidden") ||
+    facts.kind === "textarea" ||
+    facts.kind === "select" ||
+    facts.contentEditable ||
+    ANSWER_ROLES.has(role) ||
+    (role === "button" &&
+      Boolean(facts.ariaHasPopup && facts.hasControlledOptions));
+  return { purpose: answer ? "answer-control" : "other", visibility };
+}
+export const isAnswerBearingControl = (facts: ApplicationElementFacts) =>
+  classifyApplicationElement(facts).purpose === "answer-control";
+export const isApplicationAction = (facts: ApplicationElementFacts) =>
+  classifyApplicationElement(facts).purpose === "application-action";
+
+export interface RequirementFacts {
+  nativeRequired?: boolean;
+  ariaRequired?: boolean;
+  groupRequired?: boolean;
+  visibleRequiredText?: boolean;
+  visibleAssociatedAsterisk?: boolean;
+  explicitOptionalText?: boolean;
+  workdayRequiredMarker?: boolean;
+  workdayRequiredMetadata?: boolean;
+  workdayOptionalMetadata?: boolean;
+}
+export function classifyRequirement(facts: RequirementFacts): {
+  state: ApplicationRequirementState;
+  evidence: ApplicationRequirementEvidenceV2[];
+} {
+  const evidence: ApplicationRequirementEvidenceV2[] = [];
+  const add = (
+    condition: boolean | undefined,
+    ruleId: ApplicationRequirementEvidenceV2["ruleId"],
+    category: ApplicationRequirementEvidenceV2["category"],
+    source: ApplicationRequirementEvidenceV2["source"] = "generic",
+  ) => {
+    if (condition) evidence.push({ ruleId, category, source });
+  };
+  add(facts.nativeRequired, "native-required", "native-attribute");
+  add(facts.ariaRequired, "aria-required", "aria-state");
+  add(facts.groupRequired, "group-required", "associated-group");
+  add(
+    facts.visibleRequiredText,
+    "visible-required-text",
+    "associated-visible-marker",
+  );
+  add(
+    facts.visibleAssociatedAsterisk,
+    "visible-required-marker",
+    "associated-visible-marker",
+  );
+  add(
+    facts.explicitOptionalText,
+    "explicit-optional-text",
+    "associated-visible-marker",
+  );
+  add(
+    facts.workdayRequiredMarker,
+    "workday-required-marker",
+    "associated-visible-marker",
+    "workday",
+  );
+  add(
+    facts.workdayRequiredMetadata,
+    "workday-required-metadata",
+    "ats-metadata",
+    "workday",
+  );
+  add(
+    facts.workdayOptionalMetadata,
+    "workday-optional-metadata",
+    "ats-metadata",
+    "workday",
+  );
+  const required = evidence.some(
+    (item) =>
+      !["explicit-optional-text", "workday-optional-metadata"].includes(
+        item.ruleId,
+      ),
+  );
+  const optional = evidence.some((item) =>
+    ["explicit-optional-text", "workday-optional-metadata"].includes(
+      item.ruleId,
+    ),
+  );
+  if (required && optional) {
+    const conflict: ApplicationRequirementEvidenceV2 = {
+      ruleId: "requirement-conflict",
+      category: "associated-group",
+      source: "generic",
+    };
+    return {
+      state: "unspecified",
+      evidence: [...evidence, conflict].slice(0, 8),
+    };
   }
-  if (!isGenericApplicationContext(facts.context)) {
-    return { purpose: "excluded-context", actionType: null, visibility };
-  }
-  return classifyEligibleElement(facts, visibility);
+  return {
+    state: required ? "required" : optional ? "optional" : "unspecified",
+    evidence,
+  };
 }
 
-export function isApplicationAction(facts: ApplicationElementFacts) {
-  return classifyApplicationElement(facts).purpose === "application-action";
+export function inferSemanticPart(
+  label: string,
+  autocomplete: string | null,
+  marker: string | null,
+): ApplicationControlSemanticPart | null {
+  const value =
+    `${label} ${autocomplete ?? ""} ${(marker ?? "").replace(/([a-z])([A-Z])/g, "$1 $2")}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ");
+  if (/\bmonth\b/.test(value)) return "month";
+  if (/\bday\b/.test(value)) return "day";
+  if (/\byear\b/.test(value)) return "year";
+  if (/\bcountry code\b|\btel country code\b/.test(value))
+    return "country-code";
+  if (/\bphone number\b|\btel national\b/.test(value)) return "phone-number";
+  if (/\bgiven name\b|\bfirst name\b/.test(value)) return "given-name";
+  if (/\bmiddle name\b/.test(value)) return "middle-name";
+  if (/\bfamily name\b|\blast name\b|\bsurname\b/.test(value))
+    return "family-name";
+  return null;
 }
-
-export function isAnswerBearingControl(facts: ApplicationElementFacts) {
-  return classifyApplicationElement(facts).purpose === "answer-control";
-}
-
-function countsTowardReadiness(facts: ApplicationElementFacts) {
+export function canGroupComposite(controls: RawApplicationControl[]) {
+  if (controls.length < 2) return false;
+  const parts = controls.map((item) => item.semanticPart).filter(Boolean);
   return (
-    facts.context?.associatedWithApplicationStructure === true &&
-    facts.context.globalUtility == null
+    parts.length === controls.length && new Set(parts).size === parts.length
   );
 }
-
-export function evaluateApplicationPageReadiness(
-  facts: ApplicationPageReadinessFacts,
-): ApplicationPageReadiness {
-  let questionControlCount = 0;
-  let applicationActionCount = 0;
-
-  for (const candidate of facts.candidates) {
-    if (!countsTowardReadiness(candidate)) continue;
-    const decision = classifyApplicationElement(candidate);
-    if (decision.purpose === "answer-control") {
-      questionControlCount += 1;
-    } else if (decision.purpose === "application-action") {
-      applicationActionCount += 1;
-    }
-  }
-
-  return {
-    ready: questionControlCount > 0 || applicationActionCount > 0,
-    questionControlCount,
-    applicationActionCount,
-  };
+export function deriveQuestionCardinality(
+  controls: RawApplicationControl[],
+): ApplicationChoiceCardinality | null {
+  const choices = controls
+    .map((item) => item.choiceCardinality)
+    .filter(
+      (item): item is ApplicationChoiceCardinality =>
+        item !== null && item !== undefined,
+    );
+  if (choices.length === 0) return null;
+  return new Set(choices).size === 1 ? choices[0]! : "unknown";
+}
+export function detectGenericSections(sections: RawApplicationSection[]) {
+  return sections.filter((item) => (item.structureEvidence?.length ?? 0) > 0);
+}
+export function detectRepeatableCollections(
+  collections: RawApplicationRepeatableCollection[],
+) {
+  return collections.filter(
+    (item) => item.records.length > 1 || item.hasAddAction,
+  );
+}
+export function groupingEvidence(
+  ruleId: ApplicationStructureEvidenceV2["ruleId"],
+  source: ApplicationStructureEvidenceV2["source"] = "generic",
+): ApplicationStructureEvidenceV2[] {
+  return [{ ruleId, source }];
+}
+export function normalizeQuestionComposition(question: RawApplicationQuestion) {
+  return canGroupComposite(question.controls)
+    ? ("composite" as const)
+    : ("single-control" as const);
 }

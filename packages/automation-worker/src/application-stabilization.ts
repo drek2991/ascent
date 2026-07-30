@@ -1,4 +1,4 @@
-import type { ApplicationPageModelV1 } from "@ascent/shared";
+import type { ApplicationPageModelV2 } from "@ascent/shared";
 
 export const APPLICATION_MODEL_STABILIZATION = {
   overallDeadlineMs: 12_000,
@@ -26,7 +26,7 @@ export async function waitForApplicationStability({
   now,
   sleep,
 }: WaitForApplicationStabilityOptions): Promise<
-  ApplicationPageModelV1["stabilizationStatus"]
+  ApplicationPageModelV2["stabilizationStatus"]
 > {
   const startedAt = now();
   let lastMutationAt = startedAt;

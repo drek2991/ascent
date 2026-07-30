@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { app, type IpcMain } from "electron";
 import {
   IPC_CHANNELS,
-  isCreateFillPlanRequestV1,
+  isCreateFillPlanRequestV2,
   type ApplicationMetadataResponse,
   type HealthCheckResponse,
 } from "@ascent/shared";
@@ -65,7 +65,7 @@ export function registerApplicationIpc(
   ipcMain.handle(
     IPC_CHANNELS.createCurrentPageFillPlan,
     (_event, request: unknown) =>
-      isCreateFillPlanRequestV1(request)
+      isCreateFillPlanRequestV2(request)
         ? automationWorker.createFillPlan(request)
         : Promise.resolve({
             ok: false as const,

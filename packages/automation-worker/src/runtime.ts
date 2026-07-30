@@ -143,6 +143,7 @@ export class AutomationWorkerRuntime {
       });
     }
     if (command.commandType === "browser:get-status") {
+      await this.browser.refreshCapturedApplicationViewStatus?.();
       return this.successResponse(
         command.commandId,
         this.browser.getStatus(this.revision),
@@ -199,6 +200,7 @@ export class AutomationWorkerRuntime {
         randomUUID(),
         new Date().toISOString(),
         command.payload.pageInstanceId,
+        command.payload.applicationViewId,
         command.payload.snapshotId,
         command.payload.proposedAnswers,
         this.revision,

@@ -1,36 +1,52 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   FILL_PLAN_LIMITS,
   FILL_PLAN_VERSION,
-  isCreateFillPlanRequestV1,
-  isFillPlanV1,
-  type FillPlanV1,
-  type ProposedAnswerV1,
+  isCreateFillPlanRequestV2,
+  isFillPlanV2,
+  type FillPlanV2,
 } from "../src";
 
-function plan(): FillPlanV1 {
+export function createFillPlanV2(): FillPlanV2 {
   return {
-    fillPlanVersion: 1,
+    fillPlanVersion: 2,
+    scope: "current-view",
     planId: "plan-1",
-    createdAt: "2026-07-28T12:00:00.000Z",
+    createdAt: "2026-07-29T12:00:00.000Z",
     sessionId: "session-1",
     pageInstanceId: "page-1",
+    applicationViewId: "view-1",
     snapshotId: "snapshot-1",
     workerRevision: 3,
+    pagePurpose: "data-entry",
     status: "ready",
+    viewReviewReasons: [],
     entries: [
       {
         planEntryId: "entry-1",
         questionId: "question-1",
-        controlId: "control-1",
-        questionLabel: "Email",
-        controlKind: "email",
+        questionLabel: "Email address",
         documentOrder: 0,
-        proposedAnswerType: "text",
-        review: { kind: "text", text: "person@example.test", truncated: false },
+        requirementState: "required",
+        answerPolicy: "deterministic-profile",
+        choiceCardinality: null,
+        controls: [
+          {
+            controlId: "control-1",
+            controlType: "email",
+            semanticPart: null,
+            proposedAnswerType: "text",
+            review: {
+              kind: "text",
+              text: "synthetic@example.test",
+              truncated: false,
+            },
+            disposition: "ready",
+            reasonCodes: ["ANSWER_READY"],
+          },
+        ],
         disposition: "ready",
         reasonCodes: ["ANSWER_READY"],
-        required: true,
         userReviewRequired: false,
         futureExecutionSupported: true,
       },
@@ -53,198 +69,105 @@ function plan(): FillPlanV1 {
   };
 }
 
-describe("fill-plan contracts", () => {
-  it("uses an independent strict version", () => {
-    expect(FILL_PLAN_VERSION).toBe(1);
-    expectTypeOf(plan()).toEqualTypeOf<FillPlanV1>();
-    expect(isFillPlanV1(plan())).toBe(true);
-    expect(isFillPlanV1({ ...plan(), fillPlanVersion: 2 })).toBe(false);
-    expect(isFillPlanV1({ ...plan(), protocolVersion: 1 })).toBe(false);
+describe("FillPlanV2", () => {
+  it("exports version 2 and bounded request limits", () => {
+    expect(FILL_PLAN_VERSION).toBe(2);
+    expect(FILL_PLAN_LIMITS.controlAnswersPerQuestion).toBe(12);
   });
-
-  it("accepts only strict typed proposed answers", () => {
-    const proposedAnswers = [
-      {
-        questionId: "q1",
-        controlId: "c1",
-        answer: { type: "text", value: "Exact text " },
-      },
-      {
-        questionId: "q2",
-        controlId: "c2",
-        answer: { type: "boolean", value: true },
-      },
-      {
-        questionId: "q3",
-        controlId: "c3",
-        answer: { type: "single-option", optionId: "o1" },
-      },
-      {
-        questionId: "q4",
-        controlId: "c4",
-        answer: { type: "multi-option", optionIds: ["o2", "o3"] },
-      },
-    ] satisfies ProposedAnswerV1[];
+  it("validates structured composite requests", () => {
     expect(
-      isCreateFillPlanRequestV1({
-        fillPlanVersion: 1,
-        pageInstanceId: "page",
-        snapshotId: "snapshot",
-        proposedAnswers,
+      isCreateFillPlanRequestV2({
+        fillPlanVersion: 2,
+        scope: "current-view",
+        pageInstanceId: "page-1",
+        applicationViewId: "view-1",
+        snapshotId: "snapshot-1",
+        proposedAnswers: [
+          {
+            questionId: "question-1",
+            controlAnswers: [
+              {
+                controlId: "month",
+                answer: { type: "single-option", optionId: "jan" },
+              },
+              { controlId: "year", answer: { type: "text", value: "2026" } },
+            ],
+          },
+        ],
       }),
     ).toBe(true);
+  });
+  it("rejects V1, duplicate, malformed, and value-bearing prohibited attempts", () => {
     expect(
-      isCreateFillPlanRequestV1({
+      isCreateFillPlanRequestV2({
         fillPlanVersion: 1,
-        pageInstanceId: "page",
-        snapshotId: "snapshot",
-        proposedAnswers: [
-          {
-            questionId: "q",
-            controlId: "c",
-            answer: { type: "single-option", value: "raw" },
-          },
-        ],
+        pageInstanceId: "page-1",
+        snapshotId: "snapshot-1",
+        proposedAnswers: [],
       }),
     ).toBe(false);
     expect(
-      isCreateFillPlanRequestV1({
-        fillPlanVersion: 1,
-        pageInstanceId: "page",
-        snapshotId: "snapshot",
+      isCreateFillPlanRequestV2({
+        fillPlanVersion: 2,
+        scope: "current-view",
+        pageInstanceId: "page-1",
+        applicationViewId: "view-1",
+        snapshotId: "snapshot-1",
         proposedAnswers: [
           {
             questionId: "q",
-            controlId: "c",
-            answer: { type: "multi-option", optionIds: ["o", "o"] },
+            controlAnswers: [
+              { controlId: "c", answer: { type: "text", value: "safe" } },
+              { controlId: "c", attempt: "prohibited" },
+            ],
           },
         ],
       }),
     ).toBe(false);
   });
-
-  it("enforces hard input and output bounds without truncating", () => {
-    const proposal = (index: number): ProposedAnswerV1 => ({
-      questionId: `q-${index}`,
-      controlId: `c-${index}`,
-      answer: { type: "text", value: "x" },
-    });
+  it("accepts an exact plan and rejects inconsistent counts or unsafe prohibited output", () => {
+    expect(isFillPlanV2(createFillPlanV2())).toBe(true);
     expect(
-      isCreateFillPlanRequestV1({
-        fillPlanVersion: 1,
-        pageInstanceId: "page",
-        snapshotId: "snapshot",
-        proposedAnswers: Array.from(
-          { length: FILL_PLAN_LIMITS.proposedAnswers + 1 },
-          (_, index) => proposal(index),
-        ),
+      isFillPlanV2({
+        ...createFillPlanV2(),
+        counts: { ...createFillPlanV2().counts, ready: 0 },
       }),
     ).toBe(false);
-    expect(
-      isCreateFillPlanRequestV1({
-        fillPlanVersion: 1,
-        pageInstanceId: "page",
-        snapshotId: "snapshot",
-        proposedAnswers: [
-          {
-            questionId: "q",
-            controlId: "c",
-            answer: {
-              type: "text",
-              value: "x".repeat(FILL_PLAN_LIMITS.textAnswerLength + 1),
-            },
-          },
-        ],
-      }),
-    ).toBe(false);
-    const malformed = plan();
-    malformed.entries = Array.from(
-      { length: FILL_PLAN_LIMITS.planEntries + 1 },
-      (_, index) => ({
-        ...plan().entries[0]!,
-        planEntryId: `entry-${index}`,
-        documentOrder: index,
-      }),
-    );
-    malformed.counts.ready = malformed.entries.length;
-    expect(isFillPlanV1(malformed)).toBe(false);
-  });
-
-  it("accepts safe protected manual-entry missing-required reasons", () => {
-    for (const reason of [
-      "PASSWORD_MANUAL_ENTRY_REQUIRED",
-      "PROTECTED_FIELD_MANUAL_ENTRY_REQUIRED",
-    ] as const) {
-      expect(
-        isFillPlanV1({
-          ...plan(),
-          status: "needs-review",
-          entries: [],
-          missingRequired: [
-            {
-              questionId: "question-1",
-              controlId: "control-1",
-              questionLabel: "Protected question",
-              reason,
-            },
-          ],
-          counts: { ...plan().counts, ready: 0 },
-        }),
-      ).toBe(true);
-    }
-  });
-
-  it("rejects prohibited entries that expose review data or use a non-blocked status", () => {
-    const prohibited = {
-      ...plan().entries[0]!,
-      controlKind: "password" as const,
-      disposition: "prohibited" as const,
-      reasonCodes: ["PASSWORD_PROTECTED" as const],
-      review: { kind: "none" as const, text: null, truncated: false },
-      userReviewRequired: true,
-      futureExecutionSupported: false,
+    const blocked = createFillPlanV2();
+    blocked.status = "blocked";
+    blocked.entries[0]!.disposition = "prohibited";
+    blocked.entries[0]!.controls[0]!.disposition = "prohibited";
+    blocked.entries[0]!.controls[0]!.review = {
+      kind: "none",
+      text: null,
+      truncated: false,
     };
-    const blocked = {
-      ...plan(),
-      status: "blocked" as const,
-      entries: [prohibited],
-      counts: { ...plan().counts, ready: 0, prohibited: 1 },
+    blocked.entries[0]!.controls[0]!.reasonCodes = ["PROTECTED_IDENTIFICATION"];
+    blocked.entries[0]!.reasonCodes = ["PROTECTED_IDENTIFICATION"];
+    blocked.entries[0]!.futureExecutionSupported = false;
+    blocked.entries[0]!.userReviewRequired = true;
+    blocked.counts = {
+      ready: 0,
+      "needs-review": 0,
+      "manual-only": 0,
+      prohibited: 1,
+      invalid: 0,
     };
-
-    expect(isFillPlanV1(blocked)).toBe(true);
-    expect(
-      isFillPlanV1({
-        ...blocked,
-        entries: [
-          {
-            ...prohibited,
-            review: {
-              kind: "text",
-              text: "candidate-secret",
-              truncated: false,
-            },
-          },
-        ],
-      }),
-    ).toBe(false);
-    expect(isFillPlanV1({ ...blocked, status: "needs-review" })).toBe(false);
+    expect(isFillPlanV2(blocked)).toBe(true);
+    blocked.entries[0]!.controls[0]!.review = {
+      kind: "text",
+      text: "forbidden",
+      truncated: false,
+    };
+    expect(isFillPlanV2(blocked)).toBe(false);
   });
-
-  it("rejects malformed plans and inconsistent counts", () => {
-    expect(isFillPlanV1({ ...plan(), secret: "not allowed" })).toBe(false);
-    expect(
-      isFillPlanV1({ ...plan(), counts: { ...plan().counts, ready: 0 } }),
-    ).toBe(false);
-    expect(
-      isFillPlanV1({
-        ...plan(),
-        entries: [
-          {
-            ...plan().entries[0],
-            review: { kind: "text", text: "x".repeat(501), truncated: false },
-          },
-        ],
-      }),
-    ).toBe(false);
+  it("requires zero-control views to remain review-required", () => {
+    const zero = createFillPlanV2();
+    zero.status = "needs-review";
+    zero.entries = [];
+    zero.counts.ready = 0;
+    zero.viewReviewReasons = ["no-answer-bearing-controls"];
+    expect(isFillPlanV2(zero)).toBe(true);
+    expect(isFillPlanV2({ ...zero, status: "ready" })).toBe(false);
   });
 });

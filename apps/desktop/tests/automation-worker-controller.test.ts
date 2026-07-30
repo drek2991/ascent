@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
   AUTOMATION_PROTOCOL_VERSION,
-  type ApplicationPageModelV1,
+  type ApplicationPageModelV2,
 } from "@ascent/shared";
 import {
   AutomationWorkerController,
@@ -41,42 +41,60 @@ function ready(child: FakeChild) {
   });
 }
 
-function createApplicationPageModel(): ApplicationPageModelV1 {
+function createApplicationPageModel(): ApplicationPageModelV2 {
+  const text = (value: string) => ({
+    text: value,
+    truncated: false,
+    originalLength: value.length,
+  });
   return {
-    applicationPageModelVersion: 1,
+    applicationPageModelVersion: 2,
+    scope: "current-view",
     snapshotId: "snapshot-1",
     pageInstanceId: "page-instance-1",
-    requestedUrl: "https://jobs.example.com/apply",
-    finalUrl: "https://jobs.example.com/apply",
-    url: "https://jobs.example.com/apply",
-    title: "Application",
+    applicationViewId: "view-1",
+    identityReliability: "reliable",
+    requestedUrl: "https://jobs.example.test/apply",
+    finalUrl: "https://jobs.example.test/apply",
+    title: text("Application"),
     capturedAt: "2026-07-27T12:00:00.000Z",
     revision: 0,
     stabilizationStatus: "stable",
     probableAts: "unknown",
     atsEvidence: [],
-    mainPageSummary: {
-      visibleFormCount: 0,
-      visibleQuestionCount: 0,
-      visibleControlCount: 0,
-      visibleActionCount: 0,
+    pagePurpose: "unknown",
+    pagePurposeEvidence: [],
+    summary: {
+      forms: 0,
+      sections: 0,
+      repeatableCollections: 0,
+      repeatableRecords: 0,
+      questions: 0,
+      controls: 0,
+      actions: 0,
+      requiredQuestions: 0,
+      optionalQuestions: 0,
+      unspecifiedQuestions: 0,
     },
     frames: [
       {
         frameId: "frame-main",
         parentFrameId: null,
-        title: "Application",
-        url: "https://jobs.example.com/apply",
+        title: text("Application"),
+        url: "https://jobs.example.test/apply",
         mainFrame: true,
         sameOrigin: true,
         accessible: true,
         inspected: true,
         warning: null,
-        ungroupedQuestions: [],
         truncated: false,
       },
     ],
     forms: [],
+    sections: [],
+    repeatableCollections: [],
+    repeatableRecords: [],
+    questions: [],
     messages: [],
     actions: [],
     truncation: {
@@ -86,12 +104,16 @@ function createApplicationPageModel(): ApplicationPageModelV1 {
         frames: 0,
         forms: 0,
         sections: 0,
+        repeatableCollections: 0,
+        repeatableRecords: 0,
         questions: 0,
         controls: 0,
         options: 0,
         actions: 0,
         messages: 0,
+        evidence: 0,
       },
+      identityAffected: false,
     },
   };
 }
@@ -168,7 +190,7 @@ describe("automation worker controller", () => {
       commandId: "model-invalid",
       status: "success",
       revision: 0,
-      result: { ...createApplicationPageModel(), mainPageSummary: undefined },
+      result: { ...createApplicationPageModel(), summary: undefined },
     });
     expect(
       await Promise.race([
@@ -230,8 +252,10 @@ describe("automation worker controller", () => {
     ready(child);
     await started;
     const request = {
-      fillPlanVersion: 1 as const,
+      fillPlanVersion: 2 as const,
+      scope: "current-view" as const,
       pageInstanceId: "page-instance-1",
+      applicationViewId: "view-1",
       snapshotId: "snapshot-1",
       proposedAnswers: [],
     };
